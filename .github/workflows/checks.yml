@@ -29,6 +29,11 @@ jobs:
         run: |
           sed -i -E 's#^(tenferro-[a-z-]+) = "[^"]+"#\1 = { git = "https://github.com/tensor4all/tenferro-rs", branch = "main" }#' Cargo.toml
           grep '^tenferro-' Cargo.toml
+          # The committed lockfile pins the released tenferro versions. Resolving
+          # main on top of it can dead-end when main requires a newer patch
+          # version of a shared crate (elem-simd-math 0.1.2 -> 0.1.3), so resolve
+          # from scratch for this job. The release job still uses the lockfile.
+          rm -f Cargo.lock
           echo "LOCKED=" >> "$GITHUB_ENV"
 
       - name: Use the committed lockfile
