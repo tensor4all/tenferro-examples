@@ -65,10 +65,9 @@ fn cpu_runtime(engine: &CpuEngine) -> Result<Runtime, Box<dyn std::error::Error>
 
 /// The order in which `program` consumes an explicit input for `tensors`.
 ///
-/// `compile_many` takes its input order from the trace context, and tenferro
-/// 0.11 has no entrance that accepts an explicit order for several outputs at
-/// once (tenferro-rs#2642), so each declared placeholder is mapped back to its
-/// semantic input index instead of assuming that order. Constant leaves that
+/// `compile` with an empty `inputs` list takes its input order from the trace
+/// context, so each declared placeholder is mapped back to its semantic input
+/// index instead of assuming that order. Constant leaves that
 /// carry data — `t_zero` and the `ones` tangents — are semantic inputs too, but
 /// they keep their bound value, and the runtime consumes no explicit input for
 /// them.
@@ -202,7 +201,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     outputs.extend(grads.iter());
 
     let mut compiler = GraphCompiler::new();
-    let program = compiler.compile_many(&outputs)?;
+    let program = compiler.compile(&outputs, &[])?;
 
     // The tensors a run binds, in placeholder order: parameters, then data.
     let data_placeholders: [&TracedTensor; 7] =
@@ -273,7 +272,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let t_eval = trace.input_concrete_shape(DType::F64, &[N_EVAL, 1])?;
     let xt_eval = TracedTensor::stack(&[&x_eval, &t_eval], 1)?.reshape([N_EVAL, 2])?;
     let u_eval = net.forward(&xt_eval)?;
-    let eval_program = compiler.compile_many(&[&u_eval])?;
+    let eval_program = compiler.compile(&[&u_eval], &[])?;
 
     let eval_bound: Vec<&TracedTensor> = placeholders
         .iter()

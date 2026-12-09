@@ -154,7 +154,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let compiled = Instant::now();
     let mut compiler = GraphCompiler::new();
-    let program = compiler.compile_many(&program_outputs)?;
+    let program = compiler.compile(&program_outputs, &[])?;
     println!(
         "built and compiled the training program in {:.3} s",
         compiled.elapsed().as_secs_f64()
@@ -202,7 +202,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let u_test = trace.input_concrete_shape(DType::F64, &[N_TEST, SENSORS])?;
     let y_test = trace.input_concrete_shape(DType::F64, &[Y_POINTS, 1])?;
     let pred_test = net.forward(&u_test, &y_test)?;
-    let eval_program = compiler.compile_many(&[&pred_test])?;
+    let eval_program = compiler.compile(&[&pred_test], &[])?;
 
     let mut eval_inputs: Vec<&Tensor> = params.iter().collect();
     eval_inputs.extend([&u_test_tensor, &y_tensor]);

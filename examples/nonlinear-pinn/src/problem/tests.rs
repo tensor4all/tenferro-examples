@@ -17,7 +17,7 @@ fn evaluate(
         .from_vec_col_major(vec![n, 1], vec![1.0_f64; n])
         .unwrap();
     let out = build(&x_p, &t_p, &ones).unwrap();
-    let program = GraphCompiler::new().compile_many(&[&out]).unwrap();
+    let program = GraphCompiler::new().compile(&[&out], &[]).unwrap();
     let mut engine = CpuEngine::serial();
     let mut builder = Runtime::builder();
     builder

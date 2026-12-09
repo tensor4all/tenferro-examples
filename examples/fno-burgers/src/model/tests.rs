@@ -74,7 +74,7 @@ fn real_parameter_prefix_and_complex_suffix_bind_at_multiple_resolutions() -> Te
     for n in [8, 9, 12] {
         let x = trace.input_concrete_shape(DType::F64, &[n, 2, 1])?;
         let y = net.forward(&x, n, 2)?;
-        let program = GraphCompiler::new().compile(&y)?;
+        let program = GraphCompiler::new().compile(&[&y], &[])?;
         let input = Tensor::from_vec_col_major(vec![n, 2, 1], vec![0.3_f64; n * 2])?;
         let mut inputs: Vec<_> = values.iter().collect();
         inputs.push(&input);
@@ -93,7 +93,7 @@ fn spectral_modes_mix_channels_and_discard_the_high_frequencies() -> TestResult 
         let weight = trace.input_concrete_shape(DType::C64, &[modes, 2, 2])?;
         let x = trace.input_concrete_shape(DType::F64, &[n, 2, 2])?;
         let y = spectral(&x, &weight, n, modes)?;
-        let program = GraphCompiler::new().compile(&y)?;
+        let program = GraphCompiler::new().compile(&[&y], &[])?;
         // Column-major [mode, input channel, output channel].
         let weights = Tensor::from_vec_col_major(
             vec![modes, 2, 2],
@@ -167,7 +167,7 @@ fn complex_spectral_gradient_matches_real_and_imaginary_finite_differences() -> 
             .with_semantic_extension_rules(tenferro_fft::semantic_ad_rules()?)?
             .build()?;
         let grad = ad.grad(&loss, &weight)?;
-        let program = GraphCompiler::new().compile_many(&[&loss, &grad])?;
+        let program = GraphCompiler::new().compile(&[&loss, &grad], &[])?;
         let base: Vec<_> = (0..modes * 4)
             .map(|i| {
                 let t = i as f64 * 0.37;

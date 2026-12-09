@@ -12,7 +12,7 @@ fn mean_square_computes_correctly() {
         .unwrap();
     let loss = mean_square(&pred, &target, 2).unwrap();
     let mut compiler = GraphCompiler::new();
-    let program = compiler.compile(&loss).unwrap();
+    let program = compiler.compile(&[&loss], &[]).unwrap();
     let mut engine = tenferro_cpu::CpuEngine::serial();
     let runtime = crate::cpu_runtime(&engine).unwrap();
     let out = crate::run_single(&runtime, &mut engine, &program, &[]).unwrap();
@@ -27,7 +27,7 @@ fn mean_square_single_computes_correctly() {
         .unwrap();
     let loss = mean_square_single(&tensor, 2).unwrap();
     let mut compiler = GraphCompiler::new();
-    let program = compiler.compile(&loss).unwrap();
+    let program = compiler.compile(&[&loss], &[]).unwrap();
     let mut engine = tenferro_cpu::CpuEngine::serial();
     let runtime = crate::cpu_runtime(&engine).unwrap();
     let out = crate::run_single(&runtime, &mut engine, &program, &[]).unwrap();
@@ -48,7 +48,7 @@ fn total_loss_weights_pde_only() {
     )
     .unwrap();
     let mut compiler = GraphCompiler::new();
-    let program = compiler.compile(&loss).unwrap();
+    let program = compiler.compile(&[&loss], &[]).unwrap();
     let mut engine = tenferro_cpu::CpuEngine::serial();
     let runtime = crate::cpu_runtime(&engine).unwrap();
     let out = crate::run_single(&runtime, &mut engine, &program, &[]).unwrap();
@@ -69,7 +69,7 @@ fn total_loss_applies_pde_weight_once_after_mean_square() {
     )
     .unwrap();
     let mut compiler = GraphCompiler::new();
-    let program = compiler.compile(&loss).unwrap();
+    let program = compiler.compile(&[&loss], &[]).unwrap();
     let mut engine = tenferro_cpu::CpuEngine::serial();
     let runtime = crate::cpu_runtime(&engine).unwrap();
     let out = crate::run_single(&runtime, &mut engine, &program, &[]).unwrap();

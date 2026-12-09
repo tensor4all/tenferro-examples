@@ -104,7 +104,7 @@ fn forcing_matches_the_analytic_rhs() -> std::result::Result<(), Box<dyn Error>>
         let n = points.len();
         let trace = TraceContext::new();
         let x = trace.input_concrete_shape(DType::F64, &[dim, n])?;
-        let program = GraphCompiler::new().compile_many(&[&forcing(&x, dim, n)?])?;
+        let program = GraphCompiler::new().compile(&[&forcing(&x, dim, n)?], &[])?;
         let value = run_with_x(&program, &points.tensor)?;
         let got = value.as_slice::<f64>()?;
         let data = points.tensor.as_slice::<f64>()?;
@@ -199,7 +199,7 @@ fn batched_jacobian_matches_per_parameter_jvps() -> std::result::Result<(), Box<
 
         let mut outputs: Vec<&TracedTensor> = vec![&jacobian];
         outputs.extend(columns.iter());
-        let program = GraphCompiler::new().compile_many(&outputs)?;
+        let program = GraphCompiler::new().compile(&outputs, &[])?;
         let results = run_constants(&program)?;
 
         let jacobian = results[0].as_slice::<f64>()?;

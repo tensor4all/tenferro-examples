@@ -119,7 +119,7 @@ fn step_solves_the_damped_system() -> std::result::Result<(), Box<dyn Error>> {
     for lambda_value in [0.0, 0.5] {
         let lambda = trace.from_vec_col_major(vec![], vec![lambda_value])?;
         let step = solve_step(&jt, &r, &lambda)?;
-        let program = GraphCompiler::new().compile_many(&[&step.delta, &step.predicted])?;
+        let program = GraphCompiler::new().compile(&[&step.delta, &step.predicted], &[])?;
         let outputs = run_constants(&program)?;
 
         let delta = outputs[0].as_slice::<f64>()?;
@@ -162,7 +162,7 @@ fn numerical_failure_is_classified_and_retryable() -> std::result::Result<(), Bo
     let r = trace.input_concrete_shape(tenferro_runtime::DType::F64, &[n, 1])?;
     let lambda = trace.input_concrete_shape(tenferro_runtime::DType::F64, &[])?;
     let step = solve_step(&jt, &r, &lambda)?;
-    let program = GraphCompiler::new().compile_many(&[&step.delta, &step.predicted])?;
+    let program = GraphCompiler::new().compile(&[&step.delta, &step.predicted], &[])?;
 
     let finite_jt = tenferro_tensor::Tensor::from_vec_col_major(
         vec![p, n],

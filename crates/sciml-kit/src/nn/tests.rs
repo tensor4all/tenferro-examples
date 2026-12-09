@@ -28,10 +28,10 @@ fn activation_is_a_parameter() {
     let with_tanh = Mlp::new(&trace, &[2, 4, 1], TracedTensor::tanh).unwrap();
     let with_identity = Mlp::new(&trace, &[2, 4, 1], identity).unwrap();
     let tanh_program = GraphCompiler::new()
-        .compile_many(&[&with_tanh.forward(&x).unwrap()])
+        .compile(&[&with_tanh.forward(&x).unwrap()], &[])
         .unwrap();
     let identity_program = GraphCompiler::new()
-        .compile_many(&[&with_identity.forward(&x).unwrap()])
+        .compile(&[&with_identity.forward(&x).unwrap()], &[])
         .unwrap();
     assert!(
         operation_count(&tanh_program) > operation_count(&identity_program),
@@ -45,7 +45,7 @@ fn placeholders_are_program_inputs() {
     let net = Mlp::new(&trace, &[2, 8, 1], TracedTensor::tanh).unwrap();
     let x = trace.input_concrete_shape(DType::F64, &[5, 2]).unwrap();
     let y = net.forward(&x).unwrap();
-    let program = GraphCompiler::new().compile_many(&[&y]).unwrap();
+    let program = GraphCompiler::new().compile(&[&y], &[]).unwrap();
 
     let mut slots: Vec<usize> = net
         .placeholders()

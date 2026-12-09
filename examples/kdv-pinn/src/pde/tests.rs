@@ -13,11 +13,8 @@ fn grad(output: &TracedTensor, input: &TracedTensor) -> Result<TracedTensor> {
 
 fn eval(tensor: &TracedTensor, bindings: &[(&TracedTensor, &Tensor)]) -> Tensor {
     let mut compiler = GraphCompiler::new();
-    let specs: Vec<(&TracedTensor, DType, &[usize])> = bindings
-        .iter()
-        .map(|(p, t)| (*p, t.dtype(), t.shape()))
-        .collect();
-    let program = compiler.compile_with_input_specs(tensor, &specs).unwrap();
+    let traced: Vec<&TracedTensor> = bindings.iter().map(|(p, _)| *p).collect();
+    let program = compiler.compile(&[tensor], &traced).unwrap();
     let mut engine = tenferro_cpu::CpuEngine::serial();
     let runtime = crate::cpu_runtime(&engine).unwrap();
     let inputs: Vec<&Tensor> = bindings.iter().map(|(_, tensor)| *tensor).collect();
@@ -247,7 +244,7 @@ fn third_derivative_of_cube() -> TestResult {
 }
 
 /// One program for the loss and every gradient (`value_and_grad` +
-/// `compile_many`, the training path) must agree with one program per
+/// `compile`, the training path) must agree with one program per
 /// parameter gradient (the previous path). A wrong input binding order would
 /// change these numbers, so this also guards `crate::bind_order`.
 #[test]
@@ -295,7 +292,7 @@ fn value_and_grad_matches_per_parameter_grads() -> TestResult {
     let mut outputs: Vec<&TracedTensor> = vec![&loss_value];
     outputs.extend(per_parameter_grads.iter());
     let mut compiler = GraphCompiler::new();
-    let program = compiler.compile_many(&outputs)?;
+    let program = compiler.compile(&outputs, &[])?;
     let order = crate::bind_order(&program, &bound);
 
     let x_tensor = Tensor::from_vec_col_major(vec![4, 1], vec![-1.0_f64, 0.0, 1.0, 2.0])?;
@@ -308,7 +305,7 @@ fn value_and_grad_matches_per_parameter_grads() -> TestResult {
     // The previous path: one compiled program per parameter gradient.
     for (index, placeholder) in placeholders.iter().enumerate() {
         let gradient = total.grad(placeholder)?;
-        let program = compiler.compile_many(&[&gradient])?;
+        let program = compiler.compile(&[&gradient], &[])?;
         let order = crate::bind_order(&program, &bound);
         let expected = run_outputs(&program, &tensors, &order).remove(0);
         let actual = single[index + 1].as_slice::<f64>()?;
@@ -320,7 +317,7 @@ fn value_and_grad_matches_per_parameter_grads() -> TestResult {
     }
 
     // `value_and_grad` reports the same loss as a plain compile of the loss.
-    let plain = compiler.compile_many(&[&total])?;
+    let plain = compiler.compile(&[&total], &[])?;
     let order = crate::bind_order(&plain, &bound);
     let loss_plain = run_outputs(&plain, &tensors, &order);
     assert!((single[0].as_slice::<f64>()?[0] - loss_plain[0].as_slice::<f64>()?[0]).abs() < 1e-12);
@@ -361,7 +358,7 @@ fn bind_order_follows_the_program_not_the_argument_order() -> TestResult {
     // program input that consumes no explicit read.
     let c = trace.from_vec_col_major(vec![2], vec![1.0_f64, 1.0])?;
     let y = a.add(&b)?.mul(&c)?;
-    let program = GraphCompiler::new().compile_many(&[&y])?;
+    let program = GraphCompiler::new().compile(&[&y], &[])?;
 
     assert_eq!(
         crate::bind_order(&program, &[&a, &b]),

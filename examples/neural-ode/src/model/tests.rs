@@ -47,7 +47,7 @@ fn rhs_is_the_network_applied_to_the_cube() -> TestResult {
 
     let z = trace.input_concrete_shape(DType::F64, &[1, 2])?;
     let out = rhs(&net, &z)?;
-    let program = GraphCompiler::new().compile_many(&[&out])?;
+    let program = GraphCompiler::new().compile(&[&out], &[])?;
     let mut engine = CpuEngine::serial();
     let runtime = crate::cpu_runtime(&engine)?;
 

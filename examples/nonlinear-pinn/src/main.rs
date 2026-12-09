@@ -216,7 +216,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut outputs = vec![&loss_value];
     outputs.extend(grads.iter());
     let mut compiler = GraphCompiler::new();
-    let program = compiler.compile_many(&outputs)?;
+    let program = compiler.compile(&outputs, &[])?;
 
     let mut engine = CpuEngine::serial();
     let mut builder = Runtime::builder();
@@ -313,7 +313,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let x_eval = trace.input_concrete_shape(DType::F64, &[n_eval, 1])?;
     let t_eval = trace.input_concrete_shape(DType::F64, &[n_eval, 1])?;
     let u_eval = net.forward(&problem.features(&x_eval, &t_eval)?)?;
-    let eval_program = compiler.compile_many(&[&u_eval])?;
+    let eval_program = compiler.compile(&[&u_eval], &[])?;
     // column-major [x, t] grid: x fastest
     let x_eval_data = column((0..n_eval).map(|i| x_grid[i % N_EVAL_X]).collect());
     let t_eval_data = column((0..n_eval).map(|i| reference.t[i / N_EVAL_X]).collect());

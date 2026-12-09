@@ -116,7 +116,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     outputs.extend(gradients.iter());
     let compiled = Instant::now();
     let mut compiler = GraphCompiler::new();
-    let program = compiler.compile_many(&outputs)?;
+    let program = compiler.compile(&outputs, &[])?;
     let mut engine = CpuEngine::serial();
     let mut builder = Runtime::builder();
     builder.register_engine(tenferro_cpu::runtime_engine_registration(&engine)?)?;
@@ -182,7 +182,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let prediction = net
             .forward(&x.scale_real(1.0 / input_scale)?, n, batch)?
             .scale_real(target_scale)?;
-        let program = compiler.compile_many(&[&prediction])?;
+        let program = compiler.compile(&[&prediction], &[])?;
         let mut inputs: Vec<&Tensor> = params.iter().collect();
         inputs.push(&input);
         let reads: Vec<_> = inputs.into_iter().map(TensorRead::from_tensor).collect();

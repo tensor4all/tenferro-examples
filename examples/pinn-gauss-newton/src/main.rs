@@ -117,7 +117,7 @@ struct Program {
 impl Program {
     /// Compile `outputs` and record which program input each handle names.
     fn new(outputs: &[&TracedTensor], handles: &[&TracedTensor]) -> Result<Self, Box<dyn Error>> {
-        let graph = GraphCompiler::new().compile_many(outputs)?;
+        let graph = GraphCompiler::new().compile(outputs, &[])?;
         let mut slots = Vec::with_capacity(graph.input_count());
         for key in graph.input_keys() {
             slots.push(

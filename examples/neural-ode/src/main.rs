@@ -188,7 +188,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let eval_states = ode::rollout(&|z| model::rhs(&net, z), &z_eval, H, WINDOW_STEPS)?;
     let eval_refs: Vec<&TracedTensor> = eval_states.iter().collect();
     let eval_compiled = Instant::now();
-    let eval_program = tenferro_runtime::GraphCompiler::new().compile_many(&eval_refs)?;
+    let eval_program = tenferro_runtime::GraphCompiler::new().compile(&eval_refs, &[])?;
     println!(
         "built and compiled the evaluation program in {:.3} s",
         eval_compiled.elapsed().as_secs_f64()

@@ -60,7 +60,7 @@ fn per_point_forward_matches_the_plain_forward() -> std::result::Result<(), Box<
     let x = trace.input_concrete_shape(DType::F64, &[dim, points])?;
     let plain_output = plain.forward(&plain.placeholders(), &x)?;
     let point_output = point.forward(&point.placeholders(), &x)?;
-    let program = GraphCompiler::new().compile_many(&[&plain_output, &point_output])?;
+    let program = GraphCompiler::new().compile(&[&plain_output, &point_output], &[])?;
 
     // Creation order: plain parameters, per-point parameters, x.
     let mut inputs: Vec<&Tensor> = theta.iter().collect();

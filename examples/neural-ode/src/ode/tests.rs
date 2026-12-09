@@ -12,7 +12,7 @@ fn rk4_matches_the_exponential_for_z_prime_equals_minus_z(
     let states = rollout(&rhs, &z0, 0.1, 10)?;
     assert_eq!(states.len(), 10, "one state per step");
 
-    let program = GraphCompiler::new().compile_many(&[&states[9]])?;
+    let program = GraphCompiler::new().compile(&[&states[9]], &[])?;
     let mut engine = CpuEngine::serial();
     let runtime = crate::cpu_runtime(&engine)?;
     let out = crate::run_single(&runtime, &mut engine, &program, &[])?;

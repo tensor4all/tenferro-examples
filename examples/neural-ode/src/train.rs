@@ -54,7 +54,7 @@ pub(crate) fn build(trace: &TraceContext, net: &Mlp, batch: usize) -> TrResult<C
     let mut outputs: Vec<&TracedTensor> = Vec::with_capacity(1 + grads.len());
     outputs.push(&z_next);
     outputs.extend(grads.iter());
-    GraphCompiler::new().compile_many(&outputs)
+    GraphCompiler::new().compile(&outputs, &[])
 }
 
 /// Build the input list shared by the training runs.
