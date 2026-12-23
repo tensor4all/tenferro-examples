@@ -78,6 +78,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1fd0f2584146f6f2ef48085050886acf353beff7305ebd1ae69500e27c67f64b"
 
 [[package]]
+name = "cbrng"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8f6d7f6558536d533702d84935e5ecc006d8e054df2d29e8b03c431d8112b17a"
+
+[[package]]
 name = "cc"
 version = "1.11.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -239,10 +245,10 @@ dependencies = [
  "rand 0.8.8",
  "sciml-kit",
  "tenferro-ad",
- "tenferro-cpu",
+ "tenferro-cpu 0.15.1",
  "tenferro-linalg",
- "tenferro-runtime",
- "tenferro-tensor",
+ "tenferro-runtime 0.15.1",
+ "tenferro-tensor 0.15.1",
 ]
 
 [[package]]
@@ -395,10 +401,10 @@ dependencies = [
  "rand 0.8.8",
  "sciml-kit",
  "tenferro-ad",
- "tenferro-cpu",
+ "tenferro-cpu 0.15.1",
  "tenferro-fft",
- "tenferro-runtime",
- "tenferro-tensor",
+ "tenferro-runtime 0.15.1",
+ "tenferro-tensor 0.15.1",
 ]
 
 [[package]]
@@ -539,10 +545,10 @@ dependencies = [
  "serde",
  "serde_json",
  "tenferro-ad",
- "tenferro-cpu",
+ "tenferro-cpu 0.15.1",
  "tenferro-einsum",
- "tenferro-runtime",
- "tenferro-tensor",
+ "tenferro-runtime 0.15.1",
+ "tenferro-tensor 0.15.1",
 ]
 
 [[package]]
@@ -571,10 +577,10 @@ name = "ipt_dmft"
 version = "0.1.0"
 dependencies = [
  "plotters",
- "tenferro-cpu",
+ "tenferro-cpu 0.15.1",
  "tenferro-fft",
- "tenferro-runtime",
- "tenferro-tensor",
+ "tenferro-runtime 0.15.1",
+ "tenferro-tensor 0.15.1",
 ]
 
 [[package]]
@@ -608,9 +614,9 @@ dependencies = [
  "rand 0.8.8",
  "sciml-kit",
  "tenferro-ad",
- "tenferro-cpu",
- "tenferro-runtime",
- "tenferro-tensor",
+ "tenferro-cpu 0.15.1",
+ "tenferro-runtime 0.15.1",
+ "tenferro-tensor 0.15.1",
 ]
 
 [[package]]
@@ -772,9 +778,9 @@ dependencies = [
  "rand 0.8.8",
  "sciml-kit",
  "tenferro-ad",
- "tenferro-cpu",
- "tenferro-runtime",
- "tenferro-tensor",
+ "tenferro-cpu 0.15.1",
+ "tenferro-runtime 0.15.1",
+ "tenferro-tensor 0.15.1",
 ]
 
 [[package]]
@@ -785,10 +791,10 @@ dependencies = [
  "rand 0.8.8",
  "sciml-kit",
  "tenferro-ad",
- "tenferro-cpu",
+ "tenferro-cpu 0.15.1",
  "tenferro-fft",
- "tenferro-runtime",
- "tenferro-tensor",
+ "tenferro-runtime 0.15.1",
+ "tenferro-tensor 0.15.1",
 ]
 
 [[package]]
@@ -799,9 +805,9 @@ dependencies = [
  "rand 0.8.8",
  "rayon",
  "tenferro-ad",
- "tenferro-cpu",
+ "tenferro-cpu 0.15.1",
  "tenferro-linalg",
- "tenferro-runtime",
+ "tenferro-runtime 0.15.1",
 ]
 
 [[package]]
@@ -892,10 +898,10 @@ dependencies = [
  "rand 0.8.8",
  "sciml-kit",
  "tenferro-ad",
- "tenferro-cpu",
+ "tenferro-cpu 0.15.1",
  "tenferro-linalg",
- "tenferro-runtime",
- "tenferro-tensor",
+ "tenferro-runtime 0.15.1",
+ "tenferro-tensor 0.15.1",
 ]
 
 [[package]]
@@ -1183,8 +1189,8 @@ name = "sciml-kit"
 version = "0.1.0"
 dependencies = [
  "rand 0.8.8",
- "tenferro-runtime",
- "tenferro-tensor",
+ "tenferro-runtime 0.15.1",
+ "tenferro-tensor 0.15.1",
 ]
 
 [[package]]
@@ -1625,11 +1631,11 @@ dependencies = [
  "lru",
  "num-complex",
  "num-traits",
- "tenferro-cpu",
- "tenferro-internal-extension-macros",
- "tenferro-internal-ops",
- "tenferro-runtime",
- "tenferro-tensor",
+ "tenferro-cpu 0.14.0",
+ "tenferro-internal-extension-macros 0.14.0",
+ "tenferro-internal-ops 0.14.0",
+ "tenferro-runtime 0.14.0",
+ "tenferro-tensor 0.14.0",
  "thiserror 2.0.21",
  "tidu",
 ]
@@ -1639,6 +1645,15 @@ name = "tenferro-core-ops"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c748cc87000d9ce0d7454b39be980fad979d44696e07cbf210773622d4219a9d"
+
+[[package]]
+name = "tenferro-core-ops"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "22abbd8fe91907e8a5d64c5e6b630b08a9d8582ebe4e3eda3de5374e8e96f1da"
+dependencies = [
+ "cbrng",
+]
 
 [[package]]
 name = "tenferro-cpu"
@@ -1656,12 +1671,40 @@ dependencies = [
  "strided-basic",
  "strided-kernel",
  "strided-nn",
- "tenferro-core-ops",
- "tenferro-cpu-basic",
- "tenferro-cpu-fused",
- "tenferro-internal-cpu-kernels",
- "tenferro-runtime",
- "tenferro-tensor",
+ "tenferro-core-ops 0.14.0",
+ "tenferro-cpu-basic 0.14.0",
+ "tenferro-cpu-fused 0.14.0",
+ "tenferro-internal-cpu-kernels 0.14.0",
+ "tenferro-runtime 0.14.0",
+ "tenferro-tensor 0.14.0",
+ "thiserror 2.0.21",
+ "threadteam",
+ "tinyvec",
+]
+
+[[package]]
+name = "tenferro-cpu"
+version = "0.15.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "01a632db57c5d8a058f08ce2e2ff168388a4b514d4dce0dd74cbb632e1ee3c6d"
+dependencies = [
+ "cbrng",
+ "colmat",
+ "cpueinsum",
+ "elem-simd-math",
+ "libm",
+ "lru",
+ "num-complex",
+ "num-traits",
+ "strided-basic",
+ "strided-kernel",
+ "strided-nn",
+ "tenferro-core-ops 0.15.0",
+ "tenferro-cpu-basic 0.15.1",
+ "tenferro-cpu-fused 0.15.1",
+ "tenferro-internal-cpu-kernels 0.15.1",
+ "tenferro-runtime 0.15.1",
+ "tenferro-tensor 0.15.1",
  "thiserror 2.0.21",
  "threadteam",
  "tinyvec",
@@ -1676,7 +1719,20 @@ dependencies = [
  "num-complex",
  "num-traits",
  "strided-basic",
- "tenferro-tensor",
+ "tenferro-tensor 0.14.0",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "tenferro-cpu-basic"
+version = "0.15.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "639c3ea27aed2c7d4c18dfad777b807d4687473f0c525d01209e6296c2ba7d2e"
+dependencies = [
+ "num-complex",
+ "num-traits",
+ "strided-basic",
+ "tenferro-tensor 0.15.1",
  "thiserror 2.0.21",
 ]
 
@@ -1690,8 +1746,23 @@ dependencies = [
  "num-traits",
  "strided-basic",
  "strided-fused",
- "tenferro-cpu-basic",
- "tenferro-tensor",
+ "tenferro-cpu-basic 0.14.0",
+ "tenferro-tensor 0.14.0",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "tenferro-cpu-fused"
+version = "0.15.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ee14f92ea7a116e9fb025040d3bf432befd91bf431fba46781f65d653cc7eafb"
+dependencies = [
+ "num-complex",
+ "num-traits",
+ "strided-basic",
+ "strided-fused",
+ "tenferro-cpu-basic 0.15.1",
+ "tenferro-tensor 0.15.1",
  "thiserror 2.0.21",
 ]
 
@@ -1706,11 +1777,11 @@ dependencies = [
  "lru",
  "omeco",
  "tenferro-ad",
- "tenferro-cpu",
+ "tenferro-cpu 0.14.0",
  "tenferro-gpu",
- "tenferro-internal-extension-macros",
- "tenferro-runtime",
- "tenferro-tensor",
+ "tenferro-internal-extension-macros 0.14.0",
+ "tenferro-runtime 0.14.0",
+ "tenferro-tensor 0.14.0",
  "thiserror 2.0.21",
  "tinyvec",
 ]
@@ -1727,11 +1798,11 @@ dependencies = [
  "realfft",
  "rustfft",
  "tenferro-ad",
- "tenferro-cpu",
+ "tenferro-cpu 0.14.0",
  "tenferro-gpu",
- "tenferro-internal-extension-macros",
- "tenferro-runtime",
- "tenferro-tensor",
+ "tenferro-internal-extension-macros 0.14.0",
+ "tenferro-runtime 0.14.0",
+ "tenferro-tensor 0.14.0",
  "thiserror 2.0.21",
 ]
 
@@ -1744,10 +1815,10 @@ dependencies = [
  "num-complex",
  "num-traits",
  "strided-perm",
- "tenferro-core-ops",
- "tenferro-cpu",
- "tenferro-runtime",
- "tenferro-tensor",
+ "tenferro-core-ops 0.14.0",
+ "tenferro-cpu 0.14.0",
+ "tenferro-runtime 0.14.0",
+ "tenferro-tensor 0.14.0",
  "thiserror 2.0.21",
  "tinyvec",
 ]
@@ -1761,9 +1832,25 @@ dependencies = [
  "num-complex",
  "num-traits",
  "strided-kernel",
- "tenferro-cpu-basic",
- "tenferro-tensor",
- "tenferro-tensor-core",
+ "tenferro-cpu-basic 0.14.0",
+ "tenferro-tensor 0.14.0",
+ "tenferro-tensor-core 0.14.0",
+ "thiserror 2.0.21",
+ "tinyvec",
+]
+
+[[package]]
+name = "tenferro-internal-cpu-kernels"
+version = "0.15.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8c25ba1c08d68c4c2300cab8fb7ac9587ff966e01c3a9d0331a80e7aee595302"
+dependencies = [
+ "num-complex",
+ "num-traits",
+ "strided-kernel",
+ "tenferro-cpu-basic 0.15.1",
+ "tenferro-tensor 0.15.1",
+ "tenferro-tensor-core 0.15.1",
  "thiserror 2.0.21",
  "tinyvec",
 ]
@@ -1780,6 +1867,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "tenferro-internal-extension-macros"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "56f400044fa904770f919012dc359b2a87a42706c96e3347136588f4470c7c3a"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "tenferro-internal-ops"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1787,9 +1885,23 @@ checksum = "1fadb8eba52d33f38cb18a1268c55463eaa113340d6da88767ca1a84680603b9"
 dependencies = [
  "computegraph",
  "num-complex",
- "tenferro-core-ops",
- "tenferro-internal-extension-macros",
- "tenferro-tensor",
+ "tenferro-core-ops 0.14.0",
+ "tenferro-internal-extension-macros 0.14.0",
+ "tenferro-tensor 0.14.0",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "tenferro-internal-ops"
+version = "0.15.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "65d92e48d982624b7fa732ec7d77960eb728b8eecdbfc74a0f98333f5524b84f"
+dependencies = [
+ "computegraph",
+ "num-complex",
+ "tenferro-core-ops 0.15.0",
+ "tenferro-internal-extension-macros 0.15.0",
+ "tenferro-tensor 0.15.1",
  "thiserror 2.0.21",
 ]
 
@@ -1805,12 +1917,12 @@ dependencies = [
  "strided-view",
  "tcontract-exec",
  "tenferro-ad",
- "tenferro-cpu",
+ "tenferro-cpu 0.14.0",
  "tenferro-gpu",
- "tenferro-internal-extension-macros",
- "tenferro-internal-ops",
- "tenferro-runtime",
- "tenferro-tensor",
+ "tenferro-internal-extension-macros 0.14.0",
+ "tenferro-internal-ops 0.14.0",
+ "tenferro-runtime 0.14.0",
+ "tenferro-tensor 0.14.0",
  "thiserror 2.0.21",
  "tlinalg",
 ]
@@ -1825,10 +1937,28 @@ dependencies = [
  "lru",
  "num-complex",
  "num-traits",
- "tenferro-core-ops",
- "tenferro-internal-extension-macros",
- "tenferro-internal-ops",
- "tenferro-tensor",
+ "tenferro-core-ops 0.14.0",
+ "tenferro-internal-extension-macros 0.14.0",
+ "tenferro-internal-ops 0.14.0",
+ "tenferro-tensor 0.14.0",
+ "thiserror 2.0.21",
+ "tinyvec",
+]
+
+[[package]]
+name = "tenferro-runtime"
+version = "0.15.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e96211f55a9a2350869510f4ebae90eca5fc3f5a86dcf4edc070ba8c6f3e6ef4"
+dependencies = [
+ "computegraph",
+ "lru",
+ "num-complex",
+ "num-traits",
+ "tenferro-core-ops 0.15.0",
+ "tenferro-internal-extension-macros 0.15.0",
+ "tenferro-internal-ops 0.15.1",
+ "tenferro-tensor 0.15.1",
  "thiserror 2.0.21",
  "tinyvec",
 ]
@@ -1841,8 +1971,22 @@ checksum = "8523f91757c32f142b3c30934f30cdc7088d71184f8f93868e955cb8e9e5319c"
 dependencies = [
  "num-complex",
  "num-traits",
- "tenferro-core-ops",
- "tenferro-tensor-core",
+ "tenferro-core-ops 0.14.0",
+ "tenferro-tensor-core 0.14.0",
+ "thiserror 2.0.21",
+ "tinyvec",
+]
+
+[[package]]
+name = "tenferro-tensor"
+version = "0.15.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "81e89e418082b5be16f30c7a1a62058e84496f3a46de172a72e021616edef3b2"
+dependencies = [
+ "num-complex",
+ "num-traits",
+ "tenferro-core-ops 0.15.0",
+ "tenferro-tensor-core 0.15.1",
  "thiserror 2.0.21",
  "tinyvec",
 ]
@@ -1852,6 +1996,18 @@ name = "tenferro-tensor-core"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "81ae9b7cfc2c3a202a3914988ed35b8fb613839366125ca783929b7926d3f8c6"
+dependencies = [
+ "num-complex",
+ "strided-view",
+ "thiserror 2.0.21",
+ "tinyvec",
+]
+
+[[package]]
+name = "tenferro-tensor-core"
+version = "0.15.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "00e42d2f717ff33ce421f5a8f3637aee47e9437a92eb13825a197ffe0b78d9a2"
 dependencies = [
  "num-complex",
  "strided-view",
