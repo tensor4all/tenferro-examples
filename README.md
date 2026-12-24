@@ -14,6 +14,7 @@ built against the tenferro crates released on crates.io.
 | [`nqs-rbm`](examples/nqs-rbm) | Find spin-model ground states with a neural-network quantum state (Carleo and Troyer) | eager autodiff (`backward`), typed-tensor `matmul`, `tenferro-linalg` `solve` and `eigh` | @MartinMikkelsen |
 | [`ipt-dmft`](examples/ipt-dmft) | Find the coexistence region of the Mott transition with DMFT and the IPT impurity solver | `tenferro-fft` `fft`/`ifft` through a reused `FftExecutor`, element-wise `CoreOps` on complex tensors | @frankebel |
 | [`indexed-matvec`](examples/indexed-matvec) | Compare gathering matrices, grouping vectors and sampled einsum | eager reverse-mode AD, `index_select`, `einsum`, `dot_general`, `gather`, `einsum_at` and `SampledEinsumPlan` on CPU | @HironeIshida |
+| [`small-tn-ad`](examples/small-tn-ad) | Time the first gradient and steady iterations for a complex matrix product state | traced and eager reverse-mode AD, `dot_general`, prepared CPU programs, Adam | @ZhihaooWang |
 
 `Implemented by` names the PR author, or the initial-commit author for `kdv-pinn`; AI assistance is not separately attributed.
 

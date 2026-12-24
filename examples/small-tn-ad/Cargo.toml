@@ -1,0 +1,17 @@
+[package]
+name = "small_tn_ad"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Complex matrix product states with traced and eager reverse-mode AD"
+
+[dependencies]
+sciml-kit.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tenferro-ad.workspace = true
+tenferro-cpu.workspace = true
+tenferro-linalg.workspace = true
+tenferro-runtime.workspace = true
+tenferro-tensor.workspace = true
