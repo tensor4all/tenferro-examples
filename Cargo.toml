@@ -12,10 +12,10 @@ license = "MIT OR Apache-2.0"
 [workspace.dependencies]
 # Shared model/optimizer code for the SciML examples (see crates/sciml-kit).
 sciml-kit = { path = "crates/sciml-kit" }
-tenferro-ad = "0.14.0"
-tenferro-cpu = "0.14.0"
-tenferro-einsum = "0.14.0"
-tenferro-fft = "0.14.0"
-tenferro-linalg = "0.14.0"
-tenferro-runtime = "0.14.0"
-tenferro-tensor = "0.14.0"
+tenferro-ad = "0.15.1"
+tenferro-cpu = "0.15.1"
+tenferro-einsum = "0.15.1"
+tenferro-fft = "0.15.1"
+tenferro-linalg = "0.15.1"
+tenferro-runtime = "0.15.1"
+tenferro-tensor = "0.15.1"
