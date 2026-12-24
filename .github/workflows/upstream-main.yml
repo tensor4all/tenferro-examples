@@ -1,7 +1,7 @@
 name: Upstream main
 
-# Builds and runs every example against the tenferro-rs main branch so that
-# breaking changes are seen before the next tenferro release.
+# Builds and runs every example against the tenferro-rs and tenferro-sci-rs main
+# branches so that breaking changes are seen before the next release.
 on:
   schedule:
     - cron: "0 18 * * *" # 03:00 JST
