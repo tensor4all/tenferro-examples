@@ -44,7 +44,7 @@ pub struct TracedAdRunner {
 
 impl TracedAdRunner {
     /// Trace, differentiate via `value_and_grad`, compile, and prepare the
-    /// single-program MACE forward + reverse-mode AD graph.
+    /// single-program forward + reverse-mode AD graph for the MACE layer.
     pub fn new(edges: usize, template_graph: &Graph, template_inputs: &Inputs) -> Result<Self> {
         let engine = CpuEngine::serial();
         assert_eq!(engine.num_threads(), 1);
@@ -64,7 +64,7 @@ impl TracedAdRunner {
         // 1. Gather sender features onto edges: [LANES, X_SEGMENTS, edges].
         let x_src = x.gather(&senders, gather_nodes_config(X_SEGMENTS))?;
 
-        // 2. Accumulate each Clebsch–Gordan path into its output segment.
+        // 2. Accumulate each coupling path into its output segment.
         let zero_edge_seg = trace
             .from_vec_col_major(vec![], vec![0.0_f64])?
             .broadcast_in_dim(&[LANES, 1, edges], &[])?;

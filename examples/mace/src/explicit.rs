@@ -18,8 +18,8 @@ use crate::{
     Result,
 };
 
-/// Direct concrete-tensor evaluator for the MACE message-passing layer and its
-/// explicit reverse pass.
+/// Direct concrete-tensor evaluator for the MACE message-passing contractions
+/// and explicit reverse pass.
 pub struct ExplicitRunner {
     engine: CpuEngine,
 }
@@ -56,7 +56,7 @@ impl ExplicitRunner {
             &mut self.engine,
         )?;
 
-        // 2. Accumulate per-segment edge cotangents across every CG coupling path.
+        // 2. Accumulate per-segment edge cotangents across every coupling path.
         let mut grad_x_segs: Vec<Option<Tensor>> = (0..X_SEGMENTS).map(|_| None).collect();
         let mut grad_y_segs: Vec<Option<Tensor>> = (0..Y_SEGMENTS).map(|_| None).collect();
         let mut grad_w_segs: Vec<Option<Tensor>> = (0..W_SEGMENTS).map(|_| None).collect();
@@ -67,23 +67,23 @@ impl ExplicitRunner {
                 .broadcast_in_dim(&[LANES, 1, edges], &[1, 2], &mut self.engine)?;
             let w_seg = slice_3d_segment(&tensors.w, path.w, edges, &mut self.engine)?;
             let g_seg = slice_3d_segment(&g_edge, path.out, edges, &mut self.engine)?;
-            let cg = g_seg.scale_real(path.coefficient, &mut self.engine)?;
+            let scaled_g = g_seg.scale_real(path.coefficient, &mut self.engine)?;
 
             // dL/dx_src[lane, x_seg, e] += c * Y[y_seg, e] * W[lane, w_seg, e] * g[lane, out, recv(e)]
-            let dx_term = cg
+            let dx_term = scaled_g
                 .mul(&y_seg, &mut self.engine)?
                 .mul(&w_seg, &mut self.engine)?;
             accumulate(&mut grad_x_segs[path.x], dx_term, &mut self.engine)?;
 
             // dL/dY[y_seg, e] += sum_lane c * x[lane, x_seg, src(e)] * W[lane, w_seg, e] * g[lane, out, recv(e)]
-            let dy_term = cg
+            let dy_term = scaled_g
                 .mul(&x_seg, &mut self.engine)?
                 .mul(&w_seg, &mut self.engine)?
                 .reduce_sum(Some(&[0]), &mut self.engine)?;
             accumulate(&mut grad_y_segs[path.y], dy_term, &mut self.engine)?;
 
             // dL/dW[lane, w_seg, e] += c * x[lane, x_seg, src(e)] * Y[y_seg, e] * g[lane, out, recv(e)]
-            let dw_term = cg
+            let dw_term = scaled_g
                 .mul(&x_seg, &mut self.engine)?
                 .mul(&y_seg, &mut self.engine)?;
             accumulate(&mut grad_w_segs[path.w], dw_term, &mut self.engine)?;

@@ -1,5 +1,6 @@
-//! Reproducible tiny `f64` fixture and independent scalar reference for a
-//! single MACE-style sparse Clebsch–Gordan message-passing layer.
+//! Reproducible tiny `f64` fixture and independent scalar reference for the
+//! tensor contractions of one MACE message-passing layer with placeholder
+//! coefficients.
 //!
 //! Provenance: the graph topology, coupling paths, deterministic coefficient
 //! generator, edge permutations, and error tolerances follow the shared
@@ -38,7 +39,7 @@ pub const EDGES: usize = 9;
 pub const X_SEGMENTS: usize = 2;
 /// Number of output message segments in `h`.
 pub const H_SEGMENTS: usize = 2;
-/// Number of angular (spherical-harmonic) segments in `Y`.
+/// Number of angular-feature segments in `Y`.
 pub const Y_SEGMENTS: usize = 3;
 /// Number of radial-weight segments in `W`.
 pub const W_SEGMENTS: usize = 2;
@@ -53,7 +54,7 @@ pub const FINITE_DIFFERENCE_EPSILON: f64 = 1e-6;
 /// Scale-relative tolerance for directional central finite-difference checks.
 pub const FINITE_DIFFERENCE_TOLERANCE: f64 = 1e-6;
 
-/// One nonzero Clebsch–Gordan coupling path:
+/// One nonzero coupling path with a placeholder coefficient:
 /// `h[recv, out, lane] += coefficient * x[src, x, lane] * Y[edge, y] * W[edge, w, lane]`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PathDef {
@@ -64,8 +65,8 @@ pub struct PathDef {
     pub coefficient: f64,
 }
 
-/// Four synthetic Clebsch–Gordan coupling paths; two accumulate into output
-/// segment `0` and two accumulate into output segment `1`.
+/// Four coupling paths with placeholder coefficients; two accumulate into
+/// output segment `0` and two accumulate into output segment `1`.
 pub const PATHS: [PathDef; 4] = [
     PathDef {
         x: 0,
@@ -230,7 +231,7 @@ fn fill(len: usize, phase: i64) -> Vec<f64> {
         .collect()
 }
 
-fn reorder_edge_rows(canonical: &[f64], edge_order: &[usize], row_len: usize) -> Vec<f64> {
+pub fn reorder_edge_rows(canonical: &[f64], edge_order: &[usize], row_len: usize) -> Vec<f64> {
     let mut out = vec![0.0; edge_order.len() * row_len];
     for (new_edge, &old_edge) in edge_order.iter().enumerate() {
         out[new_edge * row_len..(new_edge + 1) * row_len]

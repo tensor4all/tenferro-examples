@@ -6,8 +6,8 @@ use crate::{
     explicit::ExplicitRunner,
     fixture::{
         angular_offset, dot, graph, inputs, node_or_edge_offset, receiver_edges, reference,
-        reference_loss, sender_edges, tangent, Graph, Inputs, Outputs, Tangent, EDGES,
-        EDGE_ORDER_A, EDGE_ORDER_B, FINITE_DIFFERENCE_EPSILON, FINITE_DIFFERENCE_TOLERANCE,
+        reference_loss, reorder_edge_rows, sender_edges, tangent, Graph, Inputs, Outputs, Tangent,
+        EDGES, EDGE_ORDER_A, EDGE_ORDER_B, FINITE_DIFFERENCE_EPSILON, FINITE_DIFFERENCE_TOLERANCE,
         H_SEGMENTS, LANES, TOLERANCE, W_SEGMENTS, X_SEGMENTS, Y_SEGMENTS,
     },
     traced_ad::TracedAdRunner,
@@ -41,14 +41,7 @@ pub struct VerificationReport {
     pub canonical_reference: Outputs,
     pub sender_edges: Vec<Vec<usize>>,
     pub receiver_edges: Vec<Vec<usize>>,
-    pub traced_vs_ref_a: MaxErrors,
-    pub explicit_vs_ref_a: MaxErrors,
-    pub traced_vs_explicit_a: MaxErrors,
-    pub traced_vs_ref_b: MaxErrors,
-    pub explicit_vs_ref_b: MaxErrors,
-    pub traced_vs_explicit_b: MaxErrors,
-    pub reorder_traced: MaxErrors,
-    pub reorder_explicit: MaxErrors,
+    pub comparisons: Vec<(&'static str, MaxErrors)>,
     pub fd_checks_a: Vec<DirectionalFdCheck>,
     pub fd_checks_b: Vec<DirectionalFdCheck>,
     pub fd_joint_convergence_order: f64,
@@ -82,32 +75,38 @@ pub fn verify_all() -> Result<VerificationReport> {
     let traced_a = traced.run(&graph_a, &inputs_a)?;
     let explicit_a = explicit.forward_and_vjp(&graph_a, &inputs_a)?;
 
+    for (route, out) in [
+        ("Graph A scalar ref", &ref_a),
+        ("Graph A traced AD", &traced_a),
+        ("Graph A explicit", &explicit_a),
+    ] {
+        check_canonical_samples(route, out)?;
+    }
+
     let ref_b = reference(&graph_b, &inputs_b);
     let traced_b = traced.run(&graph_b, &inputs_b)?;
     let explicit_b = explicit.forward_and_vjp(&graph_b, &inputs_b)?;
 
-    let traced_vs_ref_a = check_outputs("graph A traced AD vs scalar ref", &traced_a, &ref_a)?;
-    let explicit_vs_ref_a = check_outputs("graph A explicit vs scalar ref", &explicit_a, &ref_a)?;
-    let traced_vs_explicit_a =
-        check_outputs("graph A traced AD vs explicit", &traced_a, &explicit_a)?;
-
-    let traced_vs_ref_b = check_outputs("graph B traced AD vs scalar ref", &traced_b, &ref_b)?;
-    let explicit_vs_ref_b = check_outputs("graph B explicit vs scalar ref", &explicit_b, &ref_b)?;
-    let traced_vs_explicit_b =
-        check_outputs("graph B traced AD vs explicit", &traced_b, &explicit_b)?;
-
-    let reorder_traced = check_edge_permutation(
-        "traced AD reorder (B vs A)",
-        &traced_b,
-        &traced_a,
-        &EDGE_ORDER_B,
-    )?;
-    let reorder_explicit = check_edge_permutation(
-        "explicit reorder (B vs A)",
-        &explicit_b,
-        &explicit_a,
-        &EDGE_ORDER_B,
-    )?;
+    let mut comparisons = Vec::with_capacity(8);
+    for (label, actual, expected) in [
+        ("Graph A traced AD vs scalar ref", &traced_a, &ref_a),
+        ("Graph A explicit  vs scalar ref", &explicit_a, &ref_a),
+        ("Graph A traced AD vs explicit  ", &traced_a, &explicit_a),
+        ("Graph B traced AD vs scalar ref", &traced_b, &ref_b),
+        ("Graph B explicit  vs scalar ref", &explicit_b, &ref_b),
+        ("Graph B traced AD vs explicit  ", &traced_b, &explicit_b),
+    ] {
+        comparisons.push((label, check_outputs(label.trim(), actual, expected)?));
+    }
+    for (label, reordered, canonical) in [
+        ("Reorder (B vs A) traced AD     ", &traced_b, &traced_a),
+        ("Reorder (B vs A) explicit      ", &explicit_b, &explicit_a),
+    ] {
+        comparisons.push((
+            label,
+            check_edge_permutation(label.trim(), reordered, canonical, &EDGE_ORDER_B)?,
+        ));
+    }
 
     // Independently check directional central finite differences of L = sum(g * h)
     // along each individual input (x, Y, W) and jointly along (x, Y, W), using
@@ -150,14 +149,7 @@ pub fn verify_all() -> Result<VerificationReport> {
         canonical_reference: ref_a,
         sender_edges: senders_a,
         receiver_edges: receivers_a,
-        traced_vs_ref_a,
-        explicit_vs_ref_a,
-        traced_vs_explicit_a,
-        traced_vs_ref_b,
-        explicit_vs_ref_b,
-        traced_vs_explicit_b,
-        reorder_traced,
-        reorder_explicit,
+        comparisons,
         fd_checks_a,
         fd_checks_b,
         fd_joint_convergence_order,
@@ -216,40 +208,14 @@ pub fn check_edge_permutation(
     canonical: &Outputs,
     edge_order: &[usize],
 ) -> Result<MaxErrors> {
-    let h = check_vector(&format!("{label} h"), &reordered.h, &canonical.h)?;
-    let loss = check_scalar(&format!("{label} loss"), reordered.loss, canonical.loss)?;
-    let grad_x = check_vector(
-        &format!("{label} grad_x"),
-        &reordered.grad_x,
-        &canonical.grad_x,
-    )?;
-
-    let mut grad_y = 0.0_f64;
-    let mut grad_w = 0.0_f64;
-    let w_edge_stride = W_SEGMENTS * LANES;
-    for (new_edge, &old_edge) in edge_order.iter().enumerate() {
-        let y_err = check_vector(
-            &format!("{label} grad_y edge {new_edge}<-{old_edge}"),
-            &reordered.grad_y[new_edge * Y_SEGMENTS..(new_edge + 1) * Y_SEGMENTS],
-            &canonical.grad_y[old_edge * Y_SEGMENTS..(old_edge + 1) * Y_SEGMENTS],
-        )?;
-        grad_y = grad_y.max(y_err);
-
-        let w_err = check_vector(
-            &format!("{label} grad_w edge {new_edge}<-{old_edge}"),
-            &reordered.grad_w[new_edge * w_edge_stride..(new_edge + 1) * w_edge_stride],
-            &canonical.grad_w[old_edge * w_edge_stride..(old_edge + 1) * w_edge_stride],
-        )?;
-        grad_w = grad_w.max(w_err);
-    }
-
-    Ok(MaxErrors {
-        h,
-        loss,
-        grad_x,
-        grad_y,
-        grad_w,
-    })
+    let expected = Outputs {
+        h: canonical.h.clone(),
+        loss: canonical.loss,
+        grad_x: canonical.grad_x.clone(),
+        grad_y: reorder_edge_rows(&canonical.grad_y, edge_order, Y_SEGMENTS),
+        grad_w: reorder_edge_rows(&canonical.grad_w, edge_order, W_SEGMENTS * LANES),
+    };
+    check_outputs(label, reordered, &expected)
 }
 
 fn add_scaled(target: &mut [f64], direction: &[f64], scale: f64) {
@@ -259,7 +225,12 @@ fn add_scaled(target: &mut [f64], direction: &[f64], scale: f64) {
     }
 }
 
-fn perturbed(inputs: &Inputs, tangent: &Tangent, scale: f64, mask: (bool, bool, bool)) -> Inputs {
+pub fn perturbed(
+    inputs: &Inputs,
+    tangent: &Tangent,
+    scale: f64,
+    mask: (bool, bool, bool),
+) -> Inputs {
     let mut out = inputs.clone();
     if mask.0 {
         add_scaled(&mut out.x, &tangent.x, scale);
@@ -271,6 +242,34 @@ fn perturbed(inputs: &Inputs, tangent: &Tangent, scale: f64, mask: (bool, bool, 
         add_scaled(&mut out.w, &tangent.w, scale);
     }
     out
+}
+
+pub fn directional_central_fd(
+    graph: &Graph,
+    inputs: &Inputs,
+    tangent: &Tangent,
+    eps: f64,
+    mask: (bool, bool, bool),
+) -> f64 {
+    let lp = reference_loss(graph, &perturbed(inputs, tangent, eps, mask));
+    let lm = reference_loss(graph, &perturbed(inputs, tangent, -eps, mask));
+    (lp - lm) / (2.0 * eps)
+}
+
+pub fn directional_analytic(outputs: &Outputs, tangent: &Tangent, mask: (bool, bool, bool)) -> f64 {
+    (if mask.0 {
+        dot(&outputs.grad_x, &tangent.x)
+    } else {
+        0.0
+    }) + (if mask.1 {
+        dot(&outputs.grad_y, &tangent.y)
+    } else {
+        0.0
+    }) + (if mask.2 {
+        dot(&outputs.grad_w, &tangent.w)
+    } else {
+        0.0
+    })
 }
 
 fn check_all_directional_fd(
@@ -291,16 +290,7 @@ fn check_all_directional_fd(
     let mut checks = Vec::with_capacity(cases.len());
 
     for (label, mask) in cases {
-        let mut analytic = 0.0;
-        if mask.0 {
-            analytic += dot(&outputs.grad_x, &tangent.x);
-        }
-        if mask.1 {
-            analytic += dot(&outputs.grad_y, &tangent.y);
-        }
-        if mask.2 {
-            analytic += dot(&outputs.grad_w, &tangent.w);
-        }
+        let analytic = directional_analytic(outputs, tangent, mask);
 
         let plus_inputs = perturbed(inputs, tangent, eps, mask);
         let minus_inputs = perturbed(inputs, tangent, -eps, mask);
@@ -349,15 +339,10 @@ fn check_joint_fd_order(
     outputs: &Outputs,
     tangent: &Tangent,
 ) -> Result<f64> {
-    let analytic = dot(&outputs.grad_x, &tangent.x)
-        + dot(&outputs.grad_y, &tangent.y)
-        + dot(&outputs.grad_w, &tangent.w);
     let mask = (true, true, true);
-    let err_at = |eps: f64| -> f64 {
-        let lp = reference_loss(graph, &perturbed(inputs, tangent, eps, mask));
-        let lm = reference_loss(graph, &perturbed(inputs, tangent, -eps, mask));
-        ((lp - lm) / (2.0 * eps) - analytic).abs()
-    };
+    let analytic = directional_analytic(outputs, tangent, mask);
+    let err_at =
+        |eps: f64| (directional_central_fd(graph, inputs, tangent, eps, mask) - analytic).abs();
     let e_coarse = err_at(1e-2);
     let e_fine = err_at(1e-3);
     if !e_coarse.is_finite() || !e_fine.is_finite() || e_fine == 0.0 {
@@ -376,26 +361,49 @@ fn check_joint_fd_order(
     Ok(order)
 }
 
-/// Representative sample values from the canonical fixture for display and
-/// documentation cross-checks.
-pub struct SampleValues {
-    pub h_atom1_out0_lane0: f64,
-    pub h_atom2_out1_lane2: f64,
-    pub loss: f64,
-    pub grad_x_sender0_seg0_lane0: f64,
-    pub grad_x_sender2_seg1_lane1: f64,
-    pub grad_y_edge0_seg0: f64,
-    pub grad_w_edge0_seg0_lane0: f64,
+/// Representative `(label, actual, expected)` tuples from the canonical
+/// fixture, paired with their exact dyadic rational values.
+pub fn canonical_samples(outputs: &Outputs) -> [(&'static str, f64, f64); 7] {
+    [
+        (
+            "h[atom=1, out=0, lane=0]",
+            outputs.h[node_or_edge_offset(1, 0, H_SEGMENTS, 0)],
+            373.0 / 2048.0,
+        ),
+        (
+            "h[atom=2, out=1, lane=2]",
+            outputs.h[node_or_edge_offset(2, 1, H_SEGMENTS, 2)],
+            675.0 / 8192.0,
+        ),
+        ("loss = sum(g * h)", outputs.loss, 518_547.0 / 262_144.0),
+        (
+            "grad_x[atom=0, seg=0, lane=0]",
+            outputs.grad_x[node_or_edge_offset(0, 0, X_SEGMENTS, 0)],
+            3069.0 / 16_384.0,
+        ),
+        (
+            "grad_x[atom=2, seg=1, lane=1]",
+            outputs.grad_x[node_or_edge_offset(2, 1, X_SEGMENTS, 1)],
+            -3231.0 / 16_384.0,
+        ),
+        (
+            "grad_Y[edge=0, seg=0]",
+            outputs.grad_y[angular_offset(0, 0)],
+            709.0 / 2048.0,
+        ),
+        (
+            "grad_W[edge=0, seg=0, lane=0]",
+            outputs.grad_w[node_or_edge_offset(0, 0, W_SEGMENTS, 0)],
+            -35.0 / 256.0,
+        ),
+    ]
 }
 
-pub fn sample_values(outputs: &Outputs) -> SampleValues {
-    SampleValues {
-        h_atom1_out0_lane0: outputs.h[node_or_edge_offset(1, 0, H_SEGMENTS, 0)],
-        h_atom2_out1_lane2: outputs.h[node_or_edge_offset(2, 1, H_SEGMENTS, 2)],
-        loss: outputs.loss,
-        grad_x_sender0_seg0_lane0: outputs.grad_x[node_or_edge_offset(0, 0, X_SEGMENTS, 0)],
-        grad_x_sender2_seg1_lane1: outputs.grad_x[node_or_edge_offset(2, 1, X_SEGMENTS, 1)],
-        grad_y_edge0_seg0: outputs.grad_y[angular_offset(0, 0)],
-        grad_w_edge0_seg0_lane0: outputs.grad_w[node_or_edge_offset(0, 0, W_SEGMENTS, 0)],
+/// Assert that all representative canonical outputs match their exact dyadic
+/// reference values.
+pub fn check_canonical_samples(route: &str, outputs: &Outputs) -> Result<()> {
+    for (label, actual, expected) in canonical_samples(outputs) {
+        check_scalar(&format!("{route} {label}"), actual, expected)?;
     }
+    Ok(())
 }

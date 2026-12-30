@@ -15,7 +15,7 @@ built against the tenferro crates released on crates.io.
 | [`ipt-dmft`](examples/ipt-dmft) | Find the coexistence region of the Mott transition with DMFT and the IPT impurity solver | `tenferro-fft` `fft`/`ifft` through a reused `FftExecutor`, element-wise `CoreOps` on complex tensors | @frankebel |
 | [`indexed-matvec`](examples/indexed-matvec) | Compare gathering matrices, grouping vectors and sampled einsum | eager reverse-mode AD, `index_select`, `einsum`, `dot_general`, `gather`, `einsum_at` and `SampledEinsumPlan` on CPU | @HironeIshida |
 | [`small-tn-ad`](examples/small-tn-ad) | Time the first gradient and steady iterations for a complex matrix product state | traced and eager reverse-mode AD, `dot_general`, prepared CPU programs, Adam | @ZhihaooWang |
-| [`mace`](examples/mace) | Verify one sparse Clebsch–Gordan MACE message-passing layer and its explicit reverse pass on a tiny graph | traced autodiff (`value_and_grad`), prepared CPU program, concrete `CoreOps` (`gather`, additive `scatter`, `slice`, `broadcast_in_dim`, `concatenate`, `reduce_sum`) | @yisuanwang |
+| [`mace`](examples/mace) | Verify the tensor contractions and explicit reverse pass of one MACE message-passing layer (with placeholder coefficients) on a tiny graph | traced autodiff (`value_and_grad`), prepared CPU program, concrete `CoreOps` (`gather`, additive `scatter`, `slice`, `broadcast_in_dim`, `concatenate`, `reduce_sum`) | @yisuanwang |
 
 `Implemented by` names the PR author, or the initial-commit author for `kdv-pinn`; AI assistance is not separately attributed.
 

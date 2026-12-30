@@ -1,13 +1,14 @@
-# MACE first-step message-passing layer and derivatives
+# MACE message-passing contractions and derivatives
 
-Verify one sparse Clebsch–Gordan message-passing layer and its derivatives on
-a tiny directed graph, built against the released `tenferro 0.19.0` crates
-pinned in this workspace.
+Verify the tensor contractions of one MACE message-passing layer, with
+placeholder coefficients, and its derivatives on a tiny directed graph. Real
+Clebsch–Gordan coefficients and a rotation-equivariance test are left for a
+follow-up PR.
 
 From the workspace root, run the verification binary or its unit tests:
 
 ```sh
-cargo run --locked --release -p mace -- --quick
+cargo run --locked --release -p mace
 cargo test --locked --release -p mace
 ```
 
@@ -16,7 +17,8 @@ cargo test --locked --release -p mace
 Given a directed graph with `NODES = 5` atoms and `EDGES = 9` edges
 (`src(e) -> recv(e)`), sender features `x`, angular edge features `Y`, radial
 edge weights `W`, and fixed output cotangent `g`, each coupling path
-`p = (x_p, y_p, w_p, out_p, c_p)` contributes to the receiver message:
+`p = (x_p, y_p, w_p, out_p, c_p)` with placeholder coefficient `c_p`
+contributes to the receiver message:
 
 ```text
 h[lane, out_p, recv(e)] += c_p * x[lane, x_p, src(e)] * Y[y_p, e] * W[lane, w_p, e]
@@ -60,9 +62,9 @@ of the row-major `[batch, segments, lanes]` layout without transposes:
   - `receivers = [1, 2, 0, 1, 2, 3, 4, 0, 3]` (multi-edge receivers: atoms `0, 1, 2, 3` each receive two edges)
 - **Reordered edge list (order B)**: `[8, 3, 0, 5, 1, 7, 2, 4, 6]`, applied
   consistently to `senders`, `receivers`, `Y`, and `W`.
-- **Coupling paths**: `(x=0, y=0, w=0 -> out=0, c=1.0)`,
-  `(x=1, y=1, w=1 -> out=1, c=-0.5)`, `(x=0, y=2, w=1 -> out=0, c=0.25)`, and
-  `(x=1, y=0, w=0 -> out=1, c=0.75)`.
+- **Coupling paths (placeholder coefficients)**:
+  `(x=0, y=0, w=0 -> out=0, c=1.0)`, `(x=1, y=1, w=1 -> out=1, c=-0.5)`,
+  `(x=0, y=2, w=1 -> out=0, c=0.25)`, and `(x=1, y=0, w=0 -> out=1, c=0.75)`.
 - **Deterministic inputs**: `(((index * 19 + phase * 31) % 37) - 18) / 16.0`
   with phases `1, 2, 3, 4` for `x, Y, W, g` and `5, 6, 7` for the directional
   finite-difference tangent `(dx, dY, dW)`.
@@ -88,23 +90,23 @@ Representative exact expected values on the canonical fixture (Graph A):
   `TraceContext` forward graph with `gather`, `slice_axis`, `broadcast_in_dim`,
   `mul`, `scale_real`, `add`, `concatenate`, and additive `scatter`, calls
   `TracedTensorAdExt::value_and_grad(&[&x, &y, &w])`, compiles once, prepares
-  one serial `CpuEngine` program (126 semantic operations, 91 prepared CPU
-  commands), and reuses it across edge permutations.
+  one serial `CpuEngine` program, and reuses it across edge permutations.
 - [`src/explicit.rs`](src/explicit.rs): `ExplicitRunner` runs the forward pass
   and explicit reverse pass directly on concrete `Tensor` values via
   `tenferro_runtime::CoreOps` on `CpuEngine::serial()` without tracing an AD
   graph.
-- [`src/verify.rs`](src/verify.rs): compares traced AD, explicit `CoreOps`, and
-  the scalar reference on Graph A and Graph B (`TOLERANCE = 1e-12`
-  scale-relative), checks edge-permutation invariance (`h`, `loss`, `grad_x`
-  invariant; `grad_Y`, `grad_W` permuted edge-for-edge), checks directional
-  central finite differences along `x`, `Y`, `W`, and jointly along `(x, Y, W)`
-  at `eps = 1e-6` (`FINITE_DIFFERENCE_TOLERANCE = 1e-6` scale-relative, cross-checked
-  against both the scalar and explicit `tenferro` forward evaluations), and
-  verifies second-order convergence (`2.0000`) of the joint central finite
-  difference between `1e-2` and `1e-3`.
-- [`src/main.rs`](src/main.rs): CLI entry point supporting `--quick` and
-  `--help`.
+- [`src/verify.rs`](src/verify.rs): checks canonical expected values, compares
+  traced AD, explicit `CoreOps`, and the scalar reference on Graph A and
+  Graph B (`TOLERANCE = 1e-12` scale-relative), checks edge-permutation
+  invariance (`h`, `loss`, `grad_x` invariant; `grad_Y`, `grad_W` permuted
+  edge-for-edge), checks directional central finite differences along `x`, `Y`,
+  `W`, and jointly along `(x, Y, W)` at `eps = 1e-6`
+  (`FINITE_DIFFERENCE_TOLERANCE = 1e-6` scale-relative, cross-checked against
+  both the scalar and explicit `tenferro` forward evaluations), and verifies
+  second-order convergence of the joint central finite difference between
+  `1e-2` and `1e-3`.
+- [`src/main.rs`](src/main.rs): CLI entry point supporting `--help` (running
+  without flags executes the full verification).
 - [`src/tests.rs`](src/tests.rs): unit tests covering full verification, pinned
   exact dyadic sample values, single-edge additive decomposition for shared
   senders and multi-edge receivers (confirming overwrite fails), extra edge
@@ -113,11 +115,12 @@ Representative exact expected values on the canonical fixture (Graph A):
 
 ## Upstream API notes
 
-All operations required for this first-step layer (`gather`, additive `scatter`,
+All operations required for these contractions (`gather`, additive `scatter`,
 `slice`/`slice_axis`, `broadcast_in_dim`, `concatenate`, `reduce_sum`, `mul`,
-`scale_real`, `add`, and `value_and_grad`) are available in the pinned
-`tenferro 0.19.0` crates, and traced AD agrees with both the explicit reverse
-pass and the scalar reference to `0.000e0` on the dyadic fixture.
+`scale_real`, `add`, and `value_and_grad`) are available in the workspace
+`tenferro` crates, and traced AD agrees with both the explicit reverse pass and
+the scalar reference within the `1e-12` tolerance (exact to machine precision
+on the dyadic fixture).
 
 Two minor API ergonomics notes from building both routes:
 1. `CompiledGraph::input_key_index` is still required to map declared traced
@@ -126,6 +129,6 @@ Two minor API ergonomics notes from building both routes:
 2. `TracedTensor` exposes `slice_axis(axis, range)`, whereas concrete `CoreOps`
    requires a full `SliceConfig { starts, limits, strides }`.
 
-Comparing this explicit/traced `tenferro` implementation against a fused
-`strided-multilinear` sparse message-passing kernel on the same fixture is left
-as a follow-up once that kernel interface settles.
+Real Clebsch–Gordan coefficients with a rotation-equivariance test, as well as
+comparing against a fused `strided-multilinear` sparse message-passing kernel
+on the same fixture, are left for follow-up PRs.
