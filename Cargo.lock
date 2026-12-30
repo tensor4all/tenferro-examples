@@ -656,6 +656,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "mace"
+version = "0.1.0"
+dependencies = [
+ "tenferro-ad",
+ "tenferro-cpu",
+ "tenferro-runtime",
+ "tenferro-tensor",
+]
+
+[[package]]
 name = "matchers"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
