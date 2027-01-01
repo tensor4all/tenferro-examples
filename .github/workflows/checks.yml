@@ -165,7 +165,7 @@ jobs:
             --markdown-out "${REPORT_DIR}/report.md"
       - name: Upload structured single-version report
         if: ${{ always() && steps.run_check.outcome != 'skipped' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: single-version-check-report
           path: ${{ runner.temp }}/single-version-report
