@@ -8,6 +8,7 @@ mod explicit;
 mod fixture;
 mod geometry;
 mod interaction;
+mod mp0b;
 mod product;
 mod radial;
 mod replay;
