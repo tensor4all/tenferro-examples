@@ -118,7 +118,7 @@ enum LoadedModel {
     Mp0b(Box<Mp0bModel>),
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Frame {
     #[serde(default)]
@@ -606,12 +606,236 @@ fn load_frames(frames_path: &Path, model: &LoadedModel) -> Result<Vec<Frame>> {
     parse_extxyz_frames(&text, model).map_err(|e| format!("{}: {e}", frames_path.display()).into())
 }
 
-fn extract_quoted_field<'a>(header: &'a str, key: &str) -> Option<&'a str> {
-    let needle = format!("{key}=\"");
-    let start = header.find(&needle)? + needle.len();
-    let rest = &header[start..];
-    let end = rest.find('"')?;
-    Some(&rest[..end])
+const CHEMICAL_SYMBOLS: [&str; 118] = [
+    "H", "He", "Li", "Be", "B", "C", "N", "O", "F", "Ne", "Na", "Mg", "Al", "Si", "P", "S", "Cl",
+    "Ar", "K", "Ca", "Sc", "Ti", "V", "Cr", "Mn", "Fe", "Co", "Ni", "Cu", "Zn", "Ga", "Ge", "As",
+    "Se", "Br", "Kr", "Rb", "Sr", "Y", "Zr", "Nb", "Mo", "Tc", "Ru", "Rh", "Pd", "Ag", "Cd", "In",
+    "Sn", "Sb", "Te", "I", "Xe", "Cs", "Ba", "La", "Ce", "Pr", "Nd", "Pm", "Sm", "Eu", "Gd", "Tb",
+    "Dy", "Ho", "Er", "Tm", "Yb", "Lu", "Hf", "Ta", "W", "Re", "Os", "Ir", "Pt", "Au", "Hg", "Tl",
+    "Pb", "Bi", "Po", "At", "Rn", "Fr", "Ra", "Ac", "Th", "Pa", "U", "Np", "Pu", "Am", "Cm", "Bk",
+    "Cf", "Es", "Fm", "Md", "No", "Lr", "Rf", "Db", "Sg", "Bh", "Hs", "Mt", "Ds", "Rg", "Cn", "Nh",
+    "Fl", "Mc", "Lv", "Ts", "Og",
+];
+
+fn chemical_symbol_to_z(sym: &str) -> Option<u32> {
+    CHEMICAL_SYMBOLS
+        .iter()
+        .position(|&s| s == sym)
+        .map(|idx| (idx + 1) as u32)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SpeciesColKind {
+    SymbolOrZ,
+    AtomicNumber,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct ExtxyzLayout {
+    total_cols: usize,
+    species_col: Option<(usize, SpeciesColKind)>,
+    numbers_col: Option<usize>,
+    pos_col: usize,
+}
+
+fn parse_extxyz_header(header: &str, line_no: usize) -> Result<HashMap<String, String>> {
+    let bytes = header.as_bytes();
+    let mut i = 0usize;
+    let mut fields = HashMap::new();
+    while i < bytes.len() {
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            break;
+        }
+        let key_start = i;
+        while i < bytes.len() && !bytes[i].is_ascii_whitespace() && bytes[i] != b'=' {
+            i += 1;
+        }
+        if i >= bytes.len() || bytes[i] != b'=' {
+            // Plain free-text comment token (not a key=value field).
+            continue;
+        }
+        let key = &header[key_start..i];
+        i += 1; // skip '='
+        if key.is_empty() {
+            return Err(format!("empty key in extxyz header at line {line_no}").into());
+        }
+        if i >= bytes.len() {
+            return Err(
+                format!("missing value for {key:?} in extxyz header at line {line_no}").into(),
+            );
+        }
+        let value = if bytes[i] == b'"' || bytes[i] == b'{' {
+            let close = if bytes[i] == b'"' { b'"' } else { b'}' };
+            i += 1;
+            let val_start = i;
+            while i < bytes.len() && bytes[i] != close {
+                i += 1;
+            }
+            if i >= bytes.len() {
+                return Err(format!(
+                    "unterminated quoted value for {key:?} in extxyz header at line {line_no}"
+                )
+                .into());
+            }
+            let val = &header[val_start..i];
+            i += 1; // skip closing delimiter
+            val.to_owned()
+        } else {
+            let val_start = i;
+            while i < bytes.len() && !bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            header[val_start..i].to_owned()
+        };
+        fields.insert(key.to_owned(), value);
+    }
+    Ok(fields)
+}
+
+fn parse_extxyz_properties(spec: Option<&str>, line_no: usize) -> Result<ExtxyzLayout> {
+    let Some(spec) = spec else {
+        return Ok(ExtxyzLayout {
+            total_cols: 4,
+            species_col: Some((0, SpeciesColKind::SymbolOrZ)),
+            numbers_col: None,
+            pos_col: 1,
+        });
+    };
+    let parts: Vec<&str> = spec.split(':').collect();
+    if parts.is_empty() || !parts.len().is_multiple_of(3) {
+        return Err(
+            format!("invalid Properties specification {spec:?} at extxyz line {line_no}").into(),
+        );
+    }
+    let mut col_offset = 0usize;
+    let mut species_col = None;
+    let mut numbers_col = None;
+    let mut pos_col = None;
+    for &[name, ty, count_str] in parts.as_chunks::<3>().0 {
+        if name.is_empty() {
+            return Err(format!("empty column name in Properties at extxyz line {line_no}").into());
+        }
+        if !matches!(ty, "S" | "R" | "I" | "L") {
+            return Err(format!(
+                "unsupported Properties column type {ty:?} for {name:?} at extxyz line {line_no}"
+            )
+            .into());
+        }
+        let count: usize = count_str.parse().map_err(|_| {
+            format!(
+                "invalid Properties column width {count_str:?} for {name:?} at extxyz line {line_no}"
+            )
+        })?;
+        if count == 0 {
+            return Err(format!(
+                "Properties column width must be positive for {name:?} at extxyz line {line_no}"
+            )
+            .into());
+        }
+        match name {
+            "pos" => {
+                if ty != "R" || count != 3 {
+                    return Err(format!(
+                        "Properties column 'pos' must have layout R:3, got {ty}:{count} at extxyz line {line_no}"
+                    )
+                    .into());
+                }
+                if pos_col.is_some() {
+                    return Err(format!(
+                        "duplicate 'pos' column in Properties at extxyz line {line_no}"
+                    )
+                    .into());
+                }
+                pos_col = Some(col_offset);
+            }
+            "species" => {
+                let kind = match (ty, count) {
+                    ("S", 1) => SpeciesColKind::SymbolOrZ,
+                    ("I", 1) => SpeciesColKind::AtomicNumber,
+                    _ => {
+                        return Err(format!(
+                            "Properties column 'species' must have layout S:1 or I:1, got {ty}:{count} at extxyz line {line_no}"
+                        )
+                        .into());
+                    }
+                };
+                if species_col.is_some() {
+                    return Err(format!(
+                        "duplicate 'species' column in Properties at extxyz line {line_no}"
+                    )
+                    .into());
+                }
+                species_col = Some((col_offset, kind));
+            }
+            "Z" | "numbers" => {
+                if ty != "I" || count != 1 {
+                    return Err(format!(
+                        "Properties column {name:?} must have layout I:1, got {ty}:{count} at extxyz line {line_no}"
+                    )
+                    .into());
+                }
+                if numbers_col.is_some() {
+                    return Err(format!(
+                        "duplicate atomic-number column in Properties at extxyz line {line_no}"
+                    )
+                    .into());
+                }
+                numbers_col = Some(col_offset);
+            }
+            _ => {}
+        }
+        col_offset += count;
+    }
+    let Some(pos_col) = pos_col else {
+        return Err(
+            format!("Properties missing required pos:R:3 column at extxyz line {line_no}").into(),
+        );
+    };
+    if species_col.is_none() && numbers_col.is_none() {
+        return Err(format!(
+            "Properties missing required species/Z/numbers column at extxyz line {line_no}"
+        )
+        .into());
+    }
+    Ok(ExtxyzLayout {
+        total_cols: col_offset,
+        species_col,
+        numbers_col,
+        pos_col,
+    })
+}
+
+fn parse_species_token(
+    token: &str,
+    kind: SpeciesColKind,
+    sym_map: &HashMap<&str, u32>,
+    line_no: usize,
+) -> Result<u32> {
+    match kind {
+        SpeciesColKind::AtomicNumber => {
+            token.parse::<u32>().ok().filter(|&z| z > 0).ok_or_else(|| {
+                format!("invalid atomic number {token:?} at extxyz line {line_no}").into()
+            })
+        }
+        SpeciesColKind::SymbolOrZ => {
+            if let Ok(num) = token.parse::<u32>() {
+                if num > 0 {
+                    return Ok(num);
+                }
+                return Err(format!("invalid atomic number 0 at extxyz line {line_no}").into());
+            }
+            if let Some(z) = chemical_symbol_to_z(token) {
+                return Ok(z);
+            }
+            if let Some(&z) = sym_map.get(token) {
+                return Ok(z);
+            }
+            Err(format!("unknown species {token:?} at extxyz line {line_no}").into())
+        }
+    }
 }
 
 fn parse_extxyz_frames(text: &str, model: &LoadedModel) -> Result<Vec<Frame>> {
@@ -644,67 +868,112 @@ fn parse_extxyz_frames(text: &str, model: &LoadedModel) -> Result<Vec<Frame>> {
         if idx + 1 + natoms >= lines.len() {
             return Err(format!("truncated extxyz frame at line {}", idx + 1).into());
         }
-        let header = lines[idx + 1];
-        let cell: [Vec3; 3] = if let Some(lat) = extract_quoted_field(header, "Lattice") {
-            let vals: Vec<f64> = lat
-                .split_whitespace()
-                .map(|t| t.parse::<f64>())
-                .collect::<std::result::Result<Vec<_>, _>>()
-                .map_err(|_| format!("invalid Lattice float in extxyz line {}", idx + 2))?;
-            if vals.len() != 9 || vals.iter().any(|v| !v.is_finite()) {
-                return Err(
-                    format!("Lattice must have 9 finite floats at line {}", idx + 2).into(),
-                );
+        let header_line_no = idx + 2;
+        let fields = parse_extxyz_header(lines[idx + 1], header_line_no)?;
+        let lattice = match fields.get("Lattice") {
+            Some(lat) => {
+                let vals: Vec<f64> = lat
+                    .split_whitespace()
+                    .map(|t| t.parse::<f64>())
+                    .collect::<std::result::Result<Vec<_>, _>>()
+                    .map_err(|_| {
+                        format!("invalid Lattice float in extxyz line {header_line_no}")
+                    })?;
+                if vals.len() != 9 || vals.iter().any(|v| !v.is_finite()) {
+                    return Err(format!(
+                        "Lattice must have 9 finite floats at line {header_line_no}"
+                    )
+                    .into());
+                }
+                Some([
+                    [vals[0], vals[1], vals[2]],
+                    [vals[3], vals[4], vals[5]],
+                    [vals[6], vals[7], vals[8]],
+                ])
             }
-            [
-                [vals[0], vals[1], vals[2]],
-                [vals[3], vals[4], vals[5]],
-                [vals[6], vals[7], vals[8]],
-            ]
-        } else {
-            [[0.0; 3]; 3]
+            None => None,
         };
-        let pbc: [bool; 3] = if let Some(pbc_str) = extract_quoted_field(header, "pbc") {
-            let flags: Vec<bool> = pbc_str
-                .split_whitespace()
-                .map(|t| match t {
-                    "T" | "t" | "true" | "True" | "1" => Ok(true),
-                    "F" | "f" | "false" | "False" | "0" => Ok(false),
-                    _ => Err(format!("invalid pbc token {t:?} at line {}", idx + 2)),
-                })
-                .collect::<std::result::Result<Vec<_>, _>>()?;
-            if flags.len() != 3 {
-                return Err(format!("pbc must have 3 flags at line {}", idx + 2).into());
+        let pbc_opt = match fields.get("pbc") {
+            Some(pbc_str) => {
+                let flags: Vec<bool> = pbc_str
+                    .split_whitespace()
+                    .map(|t| match t {
+                        "T" | "t" | "true" | "True" | "1" => Ok(true),
+                        "F" | "f" | "false" | "False" | "0" => Ok(false),
+                        _ => Err(format!("invalid pbc token {t:?} at line {header_line_no}")),
+                    })
+                    .collect::<std::result::Result<Vec<_>, _>>()?;
+                if flags.len() != 3 {
+                    return Err(format!("pbc must have 3 flags at line {header_line_no}").into());
+                }
+                Some([flags[0], flags[1], flags[2]])
             }
-            [flags[0], flags[1], flags[2]]
-        } else {
-            [false; 3]
+            None => None,
         };
+        let (cell, pbc) = match (lattice, pbc_opt) {
+            (Some(cell), Some(pbc)) => (cell, pbc),
+            (None, Some(pbc)) if pbc.iter().any(|&b| b) => {
+                return Err(format!(
+                    "missing Lattice for periodic extxyz frame (pbc={pbc:?}) at line {header_line_no}"
+                )
+                .into());
+            }
+            (None, Some(pbc)) => ([[0.0; 3]; 3], pbc),
+            (Some(_), None) => {
+                return Err(format!(
+                    "missing pbc for extxyz frame with Lattice at line {header_line_no}"
+                )
+                .into());
+            }
+            (None, None) => ([[0.0; 3]; 3], [false; 3]),
+        };
+        let layout =
+            parse_extxyz_properties(fields.get("Properties").map(String::as_str), header_line_no)?;
 
         let mut species = Vec::with_capacity(natoms);
         let mut positions = Vec::with_capacity(natoms);
         for row_offset in 0..natoms {
             let line_no = idx + 3 + row_offset;
             let cols: Vec<&str> = lines[idx + 2 + row_offset].split_whitespace().collect();
-            if cols.len() < 4 {
-                return Err(format!("expected species + 3 coords at extxyz line {line_no}").into());
+            if cols.len() != layout.total_cols {
+                return Err(format!(
+                    "expected {} columns per extxyz Properties layout, got {} at extxyz line {line_no}",
+                    layout.total_cols,
+                    cols.len()
+                )
+                .into());
             }
-            let z = if let Ok(num) = cols[0].parse::<u32>() {
-                num
-            } else if let Some(&z) = sym_map.get(cols[0]) {
-                z
-            } else {
-                return Err(
-                    format!("unknown species {:?} at extxyz line {line_no}", cols[0]).into(),
-                );
+            let z = match (layout.species_col, layout.numbers_col) {
+                (Some((sc, kind)), None) => parse_species_token(cols[sc], kind, &sym_map, line_no)?,
+                (None, Some(nc)) => {
+                    parse_species_token(cols[nc], SpeciesColKind::AtomicNumber, &sym_map, line_no)?
+                }
+                (Some((sc, kind)), Some(nc)) => {
+                    let zs = parse_species_token(cols[sc], kind, &sym_map, line_no)?;
+                    let zn = parse_species_token(
+                        cols[nc],
+                        SpeciesColKind::AtomicNumber,
+                        &sym_map,
+                        line_no,
+                    )?;
+                    if zs != zn {
+                        return Err(format!(
+                            "inconsistent species ({zs}) and atomic number ({zn}) at extxyz line {line_no}"
+                        )
+                        .into());
+                    }
+                    zs
+                }
+                (None, None) => unreachable!("Properties layout guarantees a species column"),
             };
-            let x: f64 = cols[1]
+            let p = layout.pos_col;
+            let x: f64 = cols[p]
                 .parse()
                 .map_err(|_| format!("invalid x coord at extxyz line {line_no}"))?;
-            let y: f64 = cols[2]
+            let y: f64 = cols[p + 1]
                 .parse()
                 .map_err(|_| format!("invalid y coord at extxyz line {line_no}"))?;
-            let zc: f64 = cols[3]
+            let zc: f64 = cols[p + 2]
                 .parse()
                 .map_err(|_| format!("invalid z coord at extxyz line {line_no}"))?;
             species.push(z);
@@ -1281,7 +1550,7 @@ mod tests {
         run(&model_path, &frames_path, Dtype::F64)?;
         run(&model_path, &frames_path, Dtype::F32)?;
 
-        // Direct .extxyz frame loading (chemical symbols mapped via model type_names).
+        // Direct .extxyz frame loading (standard chemical symbols + Properties layout).
         let extxyz_path = dir.join("frames.extxyz");
         fs::write(
             &extxyz_path,
@@ -1289,6 +1558,8 @@ mod tests {
              O 0.0 0.0 0.0\nSi 1.3 0.5 0.1\nSi 0.2 1.8 1.4\n",
         )?;
         run(&model_path, &extxyz_path, Dtype::F64)?;
+
+        // Valid IUPAC chemical symbol absent from model atomic_numbers -> unknown atomic number.
         fs::write(
             &extxyz_path,
             "1\nLattice=\"4 0 0 0 4 0 0 0 4\" pbc=\"T T T\"\nXe 0.0 0.0 0.0\n",
@@ -1296,7 +1567,27 @@ mod tests {
         assert!(run(&model_path, &extxyz_path, Dtype::F64)
             .unwrap_err()
             .to_string()
+            .contains("unknown atomic number 54"));
+
+        // Non-element unknown species token -> rejected by extxyz parser.
+        fs::write(
+            &extxyz_path,
+            "1\nLattice=\"4 0 0 0 4 0 0 0 4\" pbc=\"T T T\"\nXx 0.0 0.0 0.0\n",
+        )?;
+        assert!(run(&model_path, &extxyz_path, Dtype::F64)
+            .unwrap_err()
+            .to_string()
             .contains("unknown species"));
+
+        // Reject missing Lattice for periodic pbc="T T T" rather than evaluating as non-periodic.
+        fs::write(
+            &extxyz_path,
+            "1\nProperties=species:S:1:pos:R:3 pbc=\"T T T\"\nO 0.0 0.0 0.0\n",
+        )?;
+        assert!(run(&model_path, &extxyz_path, Dtype::F64)
+            .unwrap_err()
+            .to_string()
+            .contains("missing Lattice"));
 
         // Reject strict_production=true on wrong dimensions (num_features=4 != 128).
         let mut strict_bad = meta.clone();
@@ -1333,6 +1624,157 @@ mod tests {
             .contains("checksum mismatch"));
 
         let _ = fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn extxyz_properties_layout_symbols_and_pbc_validation() -> Result<()> {
+        // Test with ExampleModel (which has no type_names) and with Mp0bModel using
+        // non-symbol type_names ("Z8", "Z14") to verify standard ASE chemical symbols
+        // (`O`, `Si`) always map to Z independently of model type_names.
+        let ex_loaded = LoadedModel::Example(Box::new(sample_model()));
+        let mut mp0b = crate::mp0b::tests::build_synthetic_mp0b_model(vec![8, 14], 4, 8, 4);
+        mp0b.type_names = vec!["Z8".into(), "Z14".into()];
+        let mp0b_loaded = LoadedModel::Mp0b(Box::new(mp0b));
+
+        let canonical_xyz = "\
+3
+Lattice=\"4.5 0 0 0 20 0 0 0 20\" Properties=species:S:1:pos:R:3 pbc=\"T F F\"
+O  0.0 0.0 0.0
+Si 1.3 0.5 0.1
+Si 0.2 1.8 1.4
+";
+        // Regression test: extra `charge:R:1` column before `pos` (zero and nonzero values)
+        // must yield identical coordinates, species, structure hash, energy, and forces.
+        let charge_before_pos_xyz = "\
+3
+Lattice=\"4.5 0 0 0 20 0 0 0 20\" Properties=species:S:1:charge:R:1:pos:R:3 pbc=\"T F F\"
+O   0.0  0.0 0.0 0.0
+Si  0.0  1.3 0.5 0.1
+Si -0.25 0.2 1.8 1.4
+";
+        // Reordered columns (`pos` before `species`, plus trailing `forces:R:3`) and `Z:I:1`.
+        let reordered_xyz = "\
+3
+Lattice=\"4.5 0 0 0 20 0 0 0 20\" Properties=\"pos:R:3:species:S:1:forces:R:3\" pbc=\"T F F\"
+0.0 0.0 0.0 O  0.1 0.2 0.3
+1.3 0.5 0.1 Si 0.4 0.5 0.6
+0.2 1.8 1.4 Si 0.7 0.8 0.9
+";
+        let z_col_xyz = "\
+3
+Lattice=\"4.5 0 0 0 20 0 0 0 20\" Properties=charge:R:1:Z:I:1:pos:R:3 pbc=\"T F F\"
+0.0 8  0.0 0.0 0.0
+0.0 14 1.3 0.5 0.1
+0.0 14 0.2 1.8 1.4
+";
+
+        for model in [&ex_loaded, &mp0b_loaded] {
+            let f_base = &parse_extxyz_frames(canonical_xyz, model)?[0];
+            let h_base = f_base.validate(false)?;
+            for variant in [charge_before_pos_xyz, reordered_xyz, z_col_xyz] {
+                let f_var = &parse_extxyz_frames(variant, model)?[0];
+                assert_eq!(f_var.species, f_base.species);
+                assert_eq!(f_var.positions, f_base.positions);
+                assert_eq!(f_var.cell, f_base.cell);
+                assert_eq!(f_var.pbc, f_base.pbc);
+                assert_eq!(f_var.validate(false)?, h_base);
+            }
+        }
+
+        // End-to-end energy & forces equality on the Mp0bModel with non-symbol type_names.
+        let LoadedModel::Mp0b(ref mp0b_model) = mp0b_loaded else {
+            unreachable!();
+        };
+        let f_base = &parse_extxyz_frames(canonical_xyz, &mp0b_loaded)?[0];
+        let f_charge = &parse_extxyz_frames(charge_before_pos_xyz, &mp0b_loaded)?[0];
+        let (e_base, force_base) = mp0b_model.evaluate::<f64>(
+            &f_base.positions,
+            &f_base.cell,
+            f_base.pbc,
+            &f_base.species,
+            None,
+        )?;
+        let (e_charge, force_charge) = mp0b_model.evaluate::<f64>(
+            &f_charge.positions,
+            &f_charge.cell,
+            f_charge.pbc,
+            &f_charge.species,
+            None,
+        )?;
+        assert_eq!(e_base, e_charge);
+        assert_eq!(force_base, force_charge);
+
+        // Model type_names fallback (`Z8`, `Z14`) also works.
+        let custom_name_xyz = "\
+2
+Lattice=\"4.5 0 0 0 20 0 0 0 20\" Properties=species:S:1:pos:R:3 pbc=\"T F F\"
+Z8  0.0 0.0 0.0
+Z14 1.3 0.5 0.1
+";
+        assert_eq!(
+            parse_extxyz_frames(custom_name_xyz, &mp0b_loaded)?[0].species,
+            vec![8, 14]
+        );
+
+        // Non-periodic frame without Lattice is allowed when pbc="F F F" or omitted.
+        let non_periodic = "1\nProperties=species:S:1:pos:R:3 pbc=\"F F F\"\nO 0.0 0.0 0.0\n";
+        let f_np = &parse_extxyz_frames(non_periodic, &mp0b_loaded)?[0];
+        assert_eq!(f_np.pbc, [false; 3]);
+        assert_eq!(f_np.cell, [[0.0; 3]; 3]);
+
+        // Reject missing Lattice when any pbc axis is true.
+        for bad_pbc in ["T T T", "T F F", "F T F"] {
+            let txt = format!("1\nProperties=species:S:1:pos:R:3 pbc=\"{bad_pbc}\"\nO 0 0 0\n");
+            assert!(parse_extxyz_frames(&txt, &mp0b_loaded)
+                .unwrap_err()
+                .to_string()
+                .contains("missing Lattice"));
+        }
+
+        // Reject Lattice without explicit pbc.
+        let lattice_no_pbc =
+            "1\nLattice=\"4 0 0 0 4 0 0 0 4\" Properties=species:S:1:pos:R:3\nO 0 0 0\n";
+        assert!(parse_extxyz_frames(lattice_no_pbc, &mp0b_loaded)
+            .unwrap_err()
+            .to_string()
+            .contains("missing pbc"));
+
+        // Reject malformed / unsupported Properties layouts and column-count mismatches.
+        for (txt, expected_err) in [
+            (
+                "1\nLattice=\"4 0 0 0 4 0 0 0 4\" Properties=species:S:1:pos:R:2 pbc=\"T T T\"\nO 0 0\n",
+                "layout R:3",
+            ),
+            (
+                "1\nLattice=\"4 0 0 0 4 0 0 0 4\" Properties=species:S:1 pbc=\"T T T\"\nO\n",
+                "missing required pos:R:3",
+            ),
+            (
+                "1\nLattice=\"4 0 0 0 4 0 0 0 4\" Properties=pos:R:3 pbc=\"T T T\"\n0 0 0\n",
+                "missing required species/Z/numbers",
+            ),
+            (
+                "1\nLattice=\"4 0 0 0 4 0 0 0 4\" Properties=species:S:1:pos:R:3 pbc=\"T T T\"\nO 0.0 0.0 0.0 1.0\n",
+                "expected 4 columns",
+            ),
+            (
+                "1\nLattice=\"4 0 0 0 4 0 0 0 4\" pbc=\"T T T\"\nO 0.0 0.0 0.0 0.0\n",
+                "expected 4 columns",
+            ),
+            (
+                "1\nLattice=\"4 0 0 0 4 0 0 0 4\" Properties=species:S:1:Z:I:1:pos:R:3 pbc=\"T T T\"\nO 14 0.0 0.0 0.0\n",
+                "inconsistent species",
+            ),
+        ] {
+            let err = parse_extxyz_frames(txt, &mp0b_loaded)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                err.contains(expected_err),
+                "expected {expected_err:?} in error {err:?}"
+            );
+        }
         Ok(())
     }
 }

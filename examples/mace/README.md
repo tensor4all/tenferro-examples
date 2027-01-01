@@ -254,8 +254,10 @@ export and a full-production-dimension (`89` species, `128` features)
 them, runs `--ef-model` in both `f64` and `f32`, and checks error rejection.
 
 `--frames` accepts either a JSON array of frame objects or a multi-frame
-`.extxyz` file (with `Lattice="..."`, `pbc="..."`, and chemical symbols or
-atomic numbers). JSON frame objects have `positions`, `cell`, `species`
+`.extxyz` file (parsing `Properties` column layouts for `species`/`Z`/`numbers`
+and `pos:R:3`, mapping standard IUPAC chemical symbols or atomic numbers to `Z`
+with model `type_names` fallback, and requiring `Lattice` whenever any `pbc`
+axis is periodic as well as explicit `pbc` whenever `Lattice` is present). JSON frame objects have `positions`, `cell`, `species`
 (atomic numbers), `pbc`, an optional `subset_sha256` (verified against the
 canonical frame descriptor when supplied; computed in Rust otherwise), and an
 optional `edges` array of `[sender, receiver, [ix, iy, iz]]` (when omitted,

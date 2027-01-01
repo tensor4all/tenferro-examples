@@ -456,17 +456,44 @@ def check_mp0b_export(binary: str, converter: Path, root: Path):
     for k in range(3):
         assert abs(row64["forces"][0][k] + row64["forces"][1][k]) < 1e-10
 
-    # Also verify direct .extxyz multi-frame input with chemical symbols.
+    # Also verify direct .extxyz input with standard chemical symbols (even though model
+    # type_names uses "Z1".."Z89") and non-default Properties column order (`charge:R:1` before `pos`).
     extxyz = root / "mp0b_frames.extxyz"
     extxyz.write_text(
         '2\nLattice="5.0 0.0 0.0 0.0 20.0 0.0 0.0 0.0 20.0" Properties=species:S:1:pos:R:3 pbc="T F F"\n'
-        "Z14 0.0 0.0 0.0\nZ8 1.4 0.5 -0.2\n"
+        "Si 0.0 0.0 0.0\nO 1.4 0.5 -0.2\n"
     )
     row_xyz = json.loads(
         run_cmd(binary, "--ef-model", converted_model, "--frames", extxyz, "--dtype", "f64").strip()
     )
     assert row_xyz["subset_sha256"] == digest
     assert abs(row_xyz["energy"] - row64["energy"]) < 1e-14
+
+    extxyz_charge = root / "mp0b_frames_charge.extxyz"
+    extxyz_charge.write_text(
+        '2\nLattice="5.0 0.0 0.0 0.0 20.0 0.0 0.0 0.0 20.0" Properties=species:S:1:charge:R:1:pos:R:3 pbc="T F F"\n'
+        "Si 0.0 0.0 0.0 0.0\nO 0.0 1.4 0.5 -0.2\n"
+    )
+    row_charge = json.loads(
+        run_cmd(binary, "--ef-model", converted_model, "--frames", extxyz_charge, "--dtype", "f64").strip()
+    )
+    assert row_charge["subset_sha256"] == digest
+    assert abs(row_charge["energy"] - row64["energy"]) < 1e-14
+    assert row_charge["forces"] == row_xyz["forces"]
+
+    # Missing Lattice for periodic pbc="T T T" must be rejected.
+    bad_pbc_xyz = root / "mp0b_missing_lattice.extxyz"
+    bad_pbc_xyz.write_text('1\nProperties=species:S:1:pos:R:3 pbc="T T T"\nSi 0.0 0.0 0.0\n')
+    run_cmd(
+        binary,
+        "--ef-model",
+        converted_model,
+        "--frames",
+        bad_pbc_xyz,
+        "--dtype",
+        "f64",
+        error="missing Lattice",
+    )
 
     # Tampered tensor checksum caught by converter.
     (export_dir / "tensors/t000.bin").write_bytes(bytes(8))
