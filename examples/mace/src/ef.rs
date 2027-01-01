@@ -1,9 +1,12 @@
 //! Two-interaction smoke example with explicit energy-to-force derivatives.
 
 use crate::geometry::{Edge, Geometry, Vec3};
-use crate::interaction::Interaction;
+use crate::interaction::Layer;
 use crate::product::{Basis, Product, Shape};
 use crate::{radial, Result};
+use num_traits::Float;
+use serde::Deserialize;
+use strided_multilinear::SegPolyElem;
 
 const POSITIONS: [Vec3; 4] = [[0., 0., 0.], [1., 0.5, 0.], [0., 1., 1.], [5., 9., 3.]];
 const CELL: [Vec3; 3] = [[4., 0., 0.], [0., 20., 0.], [0., 0., 20.]];
@@ -16,110 +19,146 @@ const EDGES: [Edge; 6] = [
     (2, 0, [0; 3]),
 ];
 const SPECIES: [u32; 4] = [8, 14, 14, 8];
-const SCALE: f64 = 1.2;
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Parameters {
+    pub(crate) species: Vec<u32>,
+    pub(crate) embedding: Vec<f64>,
+    pub(crate) selector: Vec<f64>,
+    pub(crate) atomic_energy: Vec<f64>,
+    pub(crate) product: [[Vec<f64>; 3]; 2],
+    pub(crate) radial: [[f64; 3]; 2],
+    pub(crate) angular: [f64; 2],
+    pub(crate) residual: f64,
+    pub(crate) readout: [f64; 3],
+    pub(crate) pair: f64,
+    pub(crate) scale: f64,
+    pub(crate) shift: f64,
+}
 
-fn evaluate(
-    positions: &[[f64; 3]; 4],
+fn fixture() -> Parameters {
+    Parameters {
+        species: vec![8, 14],
+        embedding: vec![0.6, 0.9],
+        selector: vec![0.8, 1.1],
+        atomic_energy: vec![-0.12, -0.18],
+        product: std::array::from_fn(|_| [vec![0.7, 0.8], vec![0.2, 0.3], vec![-0.05, 0.06]]),
+        radial: [[0.8, 0.1, 0.1], [0.6, 0.2, 0.2]],
+        angular: [0.35; 2],
+        residual: 0.25,
+        readout: [0.4, 0.7, 0.3],
+        pair: 0.12,
+        scale: 1.2,
+        shift: 0.02,
+    }
+}
+
+#[cfg(test)]
+fn evaluate(positions: &[Vec3], cell: &[Vec3; 3], edges: &[Edge]) -> Result<(f64, Vec<Vec3>)> {
+    replay::<f64>(&fixture(), positions, cell, &SPECIES, edges)
+}
+
+pub(crate) fn replay<T: Float + SegPolyElem>(
+    p: &Parameters,
+    positions: &[Vec3],
     cell: &[Vec3; 3],
+    atoms: &[u32],
     edges: &[Edge],
 ) -> Result<(f64, Vec<Vec3>)> {
     let geo = edges
         .iter()
         .map(|&e| Geometry::new(positions, cell, e))
         .collect::<Result<Vec<_>>>()?;
+    let rows = atoms.len();
     let shape = Shape {
-        species: 2,
-        rows: 4,
+        species: p.species.len(),
+        rows,
         inputs: 1,
         outputs: 1,
         channels: 1,
     };
-    let basis = [
-        Basis {
-            degree: 1,
+    let prepare = |i: usize| {
+        let basis: [_; 3] = std::array::from_fn(|d| Basis {
+            degree: (d + 1) as u32,
             outputs: 1,
             params: 1,
             u: &[1.],
-            weights: &[0.7, 0.8],
-        },
-        Basis {
-            degree: 2,
-            outputs: 1,
-            params: 1,
-            u: &[1.],
-            weights: &[0.2, 0.3],
-        },
-        Basis {
-            degree: 3,
-            outputs: 1,
-            params: 1,
-            u: &[1.],
-            weights: &[-0.05, 0.06],
-        },
-    ];
-    let product = Product::prepare(shape, &[8, 14], &SPECIES, &[&basis])?;
-    let mut scratch = vec![0.; product.scratch_len()];
-    let input = [0.6, 0.9, 0.9, 0.6];
-    let selector = [0.8, 1.1, 1.1, 0.8];
-    let h0 = Interaction::forward((0, &product), &input, &selector, edges, &geo, &mut scratch)?;
-    let h1 = Interaction::forward(
-        (1, &product),
-        &h0.output,
-        &selector,
+            weights: &p.product[i][d],
+        });
+        Product::<T>::prepare(shape, &p.species, atoms, &[&basis])
+    };
+    let cast = T::from_coefficient;
+    let types = atoms
+        .iter()
+        .map(|z| {
+            p.species
+                .iter()
+                .position(|s| s == z)
+                .ok_or_else(|| format!("unknown atomic number {z}"))
+        })
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    let selector: Vec<_> = types.iter().map(|&i| cast(p.selector[i])).collect();
+    let input: Vec<_> = types.iter().map(|&i| cast(p.embedding[i])).collect();
+    let products = [prepare(0)?, prepare(1)?];
+    let [l0, l1]: [_; 2] = std::array::from_fn(|i| Layer {
+        product: &products[i],
+        selector: &selector,
         edges,
-        &geo,
-        &mut scratch,
-    )?;
-    let mut edge_grad = vec![(0., [0.; 3]); edges.len()];
-    let mut node_pair = [0.; 4];
+        geo: &geo,
+        radial: p.radial[i],
+        angular: cast(p.angular[i]),
+        residual: cast(if i == 1 { p.residual } else { 0. }),
+    });
+    let mut scratch = vec![T::zero(); products[0].scratch_len().max(products[1].scratch_len())];
+    let h0 = l0.forward(&input, &mut scratch)?;
+    let h1 = l1.forward(&h0.output, &mut scratch)?;
+    let mut edge_grad = vec![(T::zero(), [T::zero(); 3]); edges.len()];
+    let mut node_pair = vec![T::zero(); rows];
+    let scale = cast(p.scale);
     for (i, &(src, _, _)) in edges.iter().enumerate() {
-        let (pair, slope) = radial::pair(geo[i].r);
-        node_pair[src] += 0.5 * pair;
-        edge_grad[i].0 = 0.5 * SCALE * slope;
+        let (pair, slope) = radial::pair(geo[i].r, p.pair);
+        node_pair[src] = node_pair[src] + cast(0.5 * pair);
+        edge_grad[i].0 = scale * cast(0.5 * slope);
     }
+    let [r0, r1, r2] = p.readout.map(cast);
     let mut energy = 0.;
     let mut correction = 0.;
-    let mut seed1 = [0.; 4];
-    for i in 0..4 {
-        let t = (0.7 * h1.output[i]).tanh();
-        let node = -0.2 * input[i] + SCALE * (node_pair[i] + 0.4 * h0.output[i] + 0.3 * t) + 0.02;
-        let y = node - correction;
+    let mut seed1 = vec![T::zero(); rows];
+    for i in 0..rows {
+        let t = (r1 * h1.output[i]).tanh();
+        let node = cast(p.atomic_energy[types[i]])
+            + scale * (node_pair[i] + r0 * h0.output[i] + r2 * t)
+            + cast(p.shift);
+        let y = node.to_f64().unwrap_or(f64::NAN) - correction;
         let sum = energy + y;
         correction = (sum - energy) - y;
         energy = sum;
-        seed1[i] = SCALE * 0.21 * (1. - t * t);
+        seed1[i] = scale * r1 * r2 * (T::one() - t * t);
     }
-    let mut seed0 = h1.reverse(
-        (1, &product),
-        (&h0.output, &seed1, &selector),
-        (edges, &geo),
-        &mut edge_grad,
-        &mut scratch,
-    )?;
-    seed0.iter_mut().for_each(|g| *g += SCALE * 0.4);
-    h0.reverse(
-        (0, &product),
-        (&input, &seed0, &selector),
-        (edges, &geo),
-        &mut edge_grad,
-        &mut scratch,
-    )?;
-    let mut forces = vec![[0.; 3]; 4];
+    let mut seed0 = l1.reverse(&h1, &h0.output, &seed1, &mut edge_grad, &mut scratch)?;
+    seed0.iter_mut().for_each(|g| *g = *g + scale * r0);
+    l0.reverse(&h0, &input, &seed0, &mut edge_grad, &mut scratch)?;
+    let mut forces = vec![[0.; 3]; rows];
     for (i, &(src, dst, _)) in edges.iter().enumerate() {
         let (gr, gu) = edge_grad[i];
-        for (k, g) in geo[i].reverse(gr, gu).into_iter().enumerate() {
+        let as_f64 = |x: T| x.to_f64().unwrap_or(f64::NAN);
+        for (k, g) in geo[i]
+            .reverse(as_f64(gr), gu.map(as_f64))
+            .into_iter()
+            .enumerate()
+        {
             forces[src][k] += g;
             forces[dst][k] -= g;
         }
     }
     if !energy.is_finite() || forces.iter().flatten().any(|f| !f.is_finite()) {
-        return Err("nonfinite smoke energy or force".into());
+        return Err("nonfinite energy or force".into());
     }
     Ok((energy, forces))
 }
 
 pub(crate) fn smoke() -> Result<()> {
-    let (energy, forces) = evaluate(&POSITIONS, &CELL, &EDGES)?;
+    let (energy, forces) = replay::<f64>(&fixture(), &POSITIONS, &CELL, &SPECIES, &EDGES)?;
     // Hash of the UTF-8 fixture descriptor (without a trailing newline), documented in README.md.
     println!("{{\"subset_sha256\":\"a1a936f8957165f7274ac31d7a2d302539c032e5922d56810c1d2792004637b2\",\"energy\":{energy},\"forces\":{forces:?}}}");
     Ok(())

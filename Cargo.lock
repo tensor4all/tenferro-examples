@@ -659,6 +659,9 @@ dependencies = [
 name = "mace"
 version = "0.1.0"
 dependencies = [
+ "num-traits",
+ "serde",
+ "serde_json",
  "strided-basic",
  "strided-multilinear",
  "tenferro-ad",

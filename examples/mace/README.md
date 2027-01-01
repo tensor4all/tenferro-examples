@@ -185,3 +185,35 @@ The hash is SHA-256 of the following exact UTF-8 descriptor, without a newline:
 ```
 
 The fixture is not a MACE-MP-0b3 model or a performance comparison.
+
+## Local synthetic export replay
+
+```sh
+python3.11 examples/mace/convert_ef.py /path/to/export > model.json
+cargo run --locked --release -p mace -- --ef-model model.json --frames frames.json --dtype f64
+python3.11 examples/mace/test_replay.py target/release/mace
+```
+
+The converter accepts `manifest.toml` with `schema = "mace-ef-example-v1"`,
+`normalization = "density-plus-one"`, an ordered atomic-number `species` array,
+and `[[tensors]]` records (`name`, `path`, `shape`, `dtype`, `sha256`). Tensor
+files are flat row-major little-endian floats (`f32` or `f64`). The end-to-end
+check generates a complete example export and frame set in a temporary directory.
+For N species, `embedding`, `selector` and `atomic_energy` have shape `[N]`;
+`product` has shape `[2,3,N]` (layer, degree, species); `radial` has shape `[2,3]`
+(layer, coefficients a, b and density); `angular` has shape `[2]`; `readout`
+has shape `[3]` (linear, tanh input, tanh output); `residual`, `pair`, `scale`
+and `shift` are scalars. No activations or derivatives enter the converter.
+
+`frames.json` is a nonempty array of frame objects with the same structure
+fields as the descriptor above, a caller-supplied `subset_sha256`, and a fixed
+`edges` array of `[sender, receiver, [ix, iy, iz]]`. Edges are zero-based and
+must include the reverse with the opposite image. Distances and directions
+are recomputed in Rust. Evaluation is serial; `f32` and `f64` select the
+interaction and energy-assembly precision. Geometry, radial function sampling,
+force scatter, and compensated total-energy summation use f64 in both modes.
+Output is one JSON line per frame in the same units as the smoke command.
+
+This adapter evaluates the example architecture only. It does not accept
+`mace-mp0b-runtime-plan-v1`; no production correctness or performance results
+are available.

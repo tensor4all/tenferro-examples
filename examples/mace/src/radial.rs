@@ -19,20 +19,19 @@ pub(crate) struct Radial {
 }
 
 impl Radial {
-    pub(crate) fn at(r: f64, layer: usize) -> Self {
+    pub(crate) fn at(r: f64, [a, b, density]: [f64; 3]) -> Self {
         let (c, dc) = envelope(r);
-        let [a, b] = [[0.8, 0.1], [0.6, 0.2]][layer];
         Self {
             w: c * (a + b * r),
             dw: dc * (a + b * r) + c * b,
-            rho: c * b,
-            drho: dc * b,
+            rho: c * density,
+            drho: dc * density,
         }
     }
 }
 
-pub(crate) fn pair(r: f64) -> (f64, f64) {
+pub(crate) fn pair(r: f64, amplitude: f64) -> (f64, f64) {
     let (c, dc) = envelope(r);
-    let f = 0.12 * (-r).exp();
+    let f = amplitude * (-r).exp();
     (c * f, (dc - c) * f)
 }

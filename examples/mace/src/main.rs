@@ -10,10 +10,12 @@ mod geometry;
 mod interaction;
 mod product;
 mod radial;
+mod replay;
 mod traced_ad;
 mod verify;
 
-use std::{env, io};
+use replay::Dtype;
+use std::{env, io, path::PathBuf};
 
 use fixture::{
     EDGES, FINITE_DIFFERENCE_EPSILON, FINITE_DIFFERENCE_TOLERANCE, H_SEGMENTS, LANES, NODES, PATHS,
@@ -23,18 +25,20 @@ use verify::{canonical_samples, verify_all, MaxErrors};
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-const USAGE: &str = "Usage: mace [--help | --ef-smoke]
+const USAGE: &str =
+    "Usage: mace [--help | --ef-smoke | --ef-model MODEL --frames FRAMES --dtype f32|f64]
 Runs the CPU verification of the tensor contractions of one MACE
 message-passing layer (with placeholder coefficients) and its explicit reverse
 pass against tenferro traced AD, scalar reference, edge reordering, and
 directional finite differences.
 Use --ef-smoke for the offline two-interaction energy and force fixture.";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 enum Command {
     Run,
     Help,
     EfSmoke,
+    EfModel(PathBuf, PathBuf, Dtype),
 }
 
 fn parse_args<I>(args: I) -> Result<Command>
@@ -52,6 +56,32 @@ where
             None => Ok(Command::EfSmoke),
             Some(extra) => Err(invalid_arg(&extra)),
         },
+        Some("--ef-model") => {
+            let rest: Vec<_> = iter.collect();
+            match rest.as_slice() {
+                [model, frames_flag, frames, dtype_flag, dtype]
+                    if frames_flag == "--frames"
+                        && dtype_flag == "--dtype"
+                        && !model.starts_with("--")
+                        && !frames.starts_with("--") =>
+                {
+                    let dtype = match dtype.as_str() {
+                        "f32" => Dtype::F32,
+                        "f64" => Dtype::F64,
+                        _ => {
+                            return Err(
+                                format!("invalid dtype {dtype:?}; expected f32 or f64").into()
+                            )
+                        }
+                    };
+                    Ok(Command::EfModel(model.into(), frames.into(), dtype))
+                }
+                _ => Err(format!(
+                    "expected --ef-model MODEL --frames FRAMES --dtype f32|f64\n{USAGE}"
+                )
+                .into()),
+            }
+        }
         Some(other) => Err(invalid_arg(other)),
     }
 }
@@ -85,6 +115,7 @@ fn main() -> Result<()> {
             return Ok(());
         }
         Command::EfSmoke => return ef::smoke(),
+        Command::EfModel(model, frames, dtype) => return replay::run(&model, &frames, dtype),
         Command::Run => {}
     }
 
