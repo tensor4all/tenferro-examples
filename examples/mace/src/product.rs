@@ -9,21 +9,21 @@ use crate::Result;
 
 // One declared tensor pair from an output block. U is [output, input^degree,
 // basis]; learned weights are [export species, basis, channel], lane last.
-struct Basis<'a> {
-    degree: u32,
-    outputs: usize,
-    params: usize,
-    u: &'a [f64],
-    weights: &'a [f64],
+pub(crate) struct Basis<'a> {
+    pub(crate) degree: u32,
+    pub(crate) outputs: usize,
+    pub(crate) params: usize,
+    pub(crate) u: &'a [f64],
+    pub(crate) weights: &'a [f64],
 }
 
 #[derive(Clone, Copy)]
-struct Shape {
-    species: usize,
-    rows: usize,
-    inputs: usize,
-    outputs: usize,
-    channels: usize,
+pub(crate) struct Shape {
+    pub(crate) species: usize,
+    pub(crate) rows: usize,
+    pub(crate) inputs: usize,
+    pub(crate) outputs: usize,
+    pub(crate) channels: usize,
 }
 
 // The caller supplies a bound on the batch by preparing for its node count.
@@ -167,7 +167,7 @@ impl Compact {
     }
 }
 
-struct Product<T> {
+pub(crate) struct Product<T> {
     tables: Vec<(Compact, Vec<T>)>,
     gather: Vec<i32>,
     x: Compact,
@@ -179,7 +179,7 @@ struct Product<T> {
 
 impl<T: SegPolyElem> Product<T> {
     // Blocks are contiguous in output order. Each block supplies its own degrees.
-    fn prepare(
+    pub(crate) fn prepare(
         shape: Shape,
         export: &[u32],
         atoms: &[u32],
@@ -316,7 +316,7 @@ impl<T: SegPolyElem> Product<T> {
         )?)
     }
 
-    fn scratch_len(&self) -> usize {
+    pub(crate) fn scratch_len(&self) -> usize {
         let rows = self.gather.len();
         self.forward
             .scratch_len(1, rows)
@@ -325,7 +325,13 @@ impl<T: SegPolyElem> Product<T> {
 
     // Supplying bar_y selects the independent reverse replay; no forward output
     // or intermediate is needed. Output and scratch are reused by the caller.
-    fn replay(&self, x: &[T], bar_y: Option<&[T]>, out: &mut [T], scratch: &mut [T]) -> Result<()> {
+    pub(crate) fn replay(
+        &self,
+        x: &[T],
+        bar_y: Option<&[T]>,
+        out: &mut [T],
+        scratch: &mut [T],
+    ) -> Result<()> {
         let (plan, dst) = if bar_y.is_some() {
             (&self.reverse, self.x)
         } else {

@@ -166,3 +166,22 @@ Two minor API ergonomics notes from building both routes:
 Real Clebsch–Gordan coefficients with a rotation-equivariance test, as well as
 comparing against a fused `strided-multilinear` sparse message-passing kernel
 on the same fixture, are left for follow-up PRs.
+
+## Offline two-interaction energy and forces
+
+```sh
+cargo run --locked --release -p mace -- --ef-smoke
+```
+
+This serial f64 fixture needs no checkpoint or network. It exercises vector
+messages, distance-dependent density, species-weighted degree 1–3 products,
+a residual, two readouts and a smooth pair term. The reverse path is explicit
+and does not use the traced AD demonstration. The JSON line contains
+`subset_sha256`, `energy` (eV), and atom-ordered `forces` (eV/Å).
+The hash is SHA-256 of the following exact UTF-8 descriptor, without a newline:
+
+```json
+{"positions":[[0,0,0],[1,0.5,0],[0,1,1],[5,9,3]],"cell":[[4,0,0],[0,20,0],[0,0,20]],"species":[8,14,14,8],"pbc":[true,false,false]}
+```
+
+The fixture is not a MACE-MP-0b3 model or a performance comparison.

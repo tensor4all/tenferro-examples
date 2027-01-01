@@ -3,10 +3,13 @@
 //! traced AD, an independent scalar reference, edge-order permutations, and
 //! directional finite differences.
 
+mod ef;
 mod explicit;
 mod fixture;
-#[cfg(test)]
+mod geometry;
+mod interaction;
 mod product;
+mod radial;
 mod traced_ad;
 mod verify;
 
@@ -20,16 +23,18 @@ use verify::{canonical_samples, verify_all, MaxErrors};
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-const USAGE: &str = "Usage: mace [--help]
+const USAGE: &str = "Usage: mace [--help | --ef-smoke]
 Runs the CPU verification of the tensor contractions of one MACE
 message-passing layer (with placeholder coefficients) and its explicit reverse
 pass against tenferro traced AD, scalar reference, edge reordering, and
-directional finite differences.";
+directional finite differences.
+Use --ef-smoke for the offline two-interaction energy and force fixture.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Command {
     Run,
     Help,
+    EfSmoke,
 }
 
 fn parse_args<I>(args: I) -> Result<Command>
@@ -41,6 +46,10 @@ where
         None => Ok(Command::Run),
         Some("--help" | "-h") => match iter.next() {
             None => Ok(Command::Help),
+            Some(extra) => Err(invalid_arg(&extra)),
+        },
+        Some("--ef-smoke") => match iter.next() {
+            None => Ok(Command::EfSmoke),
             Some(extra) => Err(invalid_arg(&extra)),
         },
         Some(other) => Err(invalid_arg(other)),
@@ -70,9 +79,13 @@ fn print_edge_groups(header: &str, groups: &[Vec<usize>], multi_tag: &str) {
 }
 
 fn main() -> Result<()> {
-    if parse_args(env::args().skip(1))? == Command::Help {
-        println!("{USAGE}");
-        return Ok(());
+    match parse_args(env::args().skip(1))? {
+        Command::Help => {
+            println!("{USAGE}");
+            return Ok(());
+        }
+        Command::EfSmoke => return ef::smoke(),
+        Command::Run => {}
     }
 
     let report = verify_all()?;
