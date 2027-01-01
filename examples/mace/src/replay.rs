@@ -787,7 +787,9 @@ fn parse_extxyz_properties(spec: Option<&str>, line_no: usize) -> Result<ExtxyzL
             }
             _ => {}
         }
-        col_offset += count;
+        col_offset = col_offset
+            .checked_add(count)
+            .ok_or_else(|| format!("Properties column width overflow at extxyz line {line_no}"))?;
     }
     let Some(pos_col) = pos_col else {
         return Err(
@@ -865,7 +867,8 @@ fn parse_extxyz_frames(text: &str, model: &LoadedModel) -> Result<Vec<Frame>> {
         if natoms == 0 {
             return Err(format!("zero atoms in extxyz frame at line {}", idx + 1).into());
         }
-        if idx + 1 + natoms >= lines.len() {
+        let remaining_atom_lines = lines.len().saturating_sub(idx.saturating_add(2));
+        if natoms > remaining_atom_lines {
             return Err(format!("truncated extxyz frame at line {}", idx + 1).into());
         }
         let header_line_no = idx + 2;
@@ -1773,6 +1776,36 @@ Z14 1.3 0.5 0.1
             assert!(
                 err.contains(expected_err),
                 "expected {expected_err:?} in error {err:?}"
+            );
+        }
+
+        // Regression tests: overflowing atom counts and Properties column widths must
+        // return errors without arithmetic overflow or giant Vec::with_capacity panics.
+        for bad_count in [usize::MAX, usize::MAX - 1, 2] {
+            let txt = format!(
+                "{bad_count}\nLattice=\"4 0 0 0 4 0 0 0 4\" Properties=species:S:1:pos:R:3 pbc=\"T T T\"\nO 0.0 0.0 0.0\n"
+            );
+            let err = parse_extxyz_frames(&txt, &mp0b_loaded)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                err.contains("truncated extxyz frame"),
+                "expected truncated error for natoms={bad_count}, got {err:?}"
+            );
+        }
+        for (pad_width, desc) in [
+            (usize::MAX, "usize::MAX before pos"),
+            (usize::MAX - 2, "pos:R:3 pushing past usize::MAX"),
+        ] {
+            let txt = format!(
+                "1\nLattice=\"4 0 0 0 4 0 0 0 4\" Properties=species:S:1:pad:R:{pad_width}:pos:R:3 pbc=\"T T T\"\nO 0.0 0.0 0.0\n"
+            );
+            let err = parse_extxyz_frames(&txt, &mp0b_loaded)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                err.contains("Properties column width overflow"),
+                "expected overflow error for {desc}, got {err:?}"
             );
         }
         Ok(())
