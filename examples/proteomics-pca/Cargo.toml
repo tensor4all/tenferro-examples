@@ -1,0 +1,13 @@
+[package]
+name = "proteomics_pca"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Rank-aware PCA for a small high-dimensional quantitative-omics matrix"
+
+[dependencies]
+tenferro-cpu.workspace = true
+tenferro-linalg.workspace = true
+tenferro-runtime.workspace = true
+tenferro-tensor.workspace = true
