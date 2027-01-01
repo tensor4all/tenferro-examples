@@ -397,7 +397,7 @@ def check_mp0b_export(binary: str, converter: Path, root: Path):
         "",
         "[geometry]",
         "cutoff = 6.0",
-        'edge_vector = "dst_minus_src"',
+        'edge_vector = "R_j + shift - R_i"',
         "directed_edges = true",
         "",
         "[spherical_harmonics]",
@@ -455,6 +455,18 @@ def check_mp0b_export(binary: str, converter: Path, root: Path):
     # Net force == 0.
     for k in range(3):
         assert abs(row64["forces"][0][k] + row64["forces"][1][k]) < 1e-10
+
+    # Also verify direct .extxyz multi-frame input with chemical symbols.
+    extxyz = root / "mp0b_frames.extxyz"
+    extxyz.write_text(
+        '2\nLattice="5.0 0.0 0.0 0.0 20.0 0.0 0.0 0.0 20.0" Properties=species:S:1:pos:R:3 pbc="T F F"\n'
+        "Z14 0.0 0.0 0.0\nZ8 1.4 0.5 -0.2\n"
+    )
+    row_xyz = json.loads(
+        run_cmd(binary, "--ef-model", converted_model, "--frames", extxyz, "--dtype", "f64").strip()
+    )
+    assert row_xyz["subset_sha256"] == digest
+    assert abs(row_xyz["energy"] - row64["energy"]) < 1e-14
 
     # Tampered tensor checksum caught by converter.
     (export_dir / "tensors/t000.bin").write_bytes(bytes(8))

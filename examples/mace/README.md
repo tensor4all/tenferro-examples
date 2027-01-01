@@ -253,21 +253,29 @@ export and a full-production-dimension (`89` species, `128` features)
 `mace-mp0b-runtime-plan-v1` `.e3rs` export in a temporary directory, converts
 them, runs `--ef-model` in both `f64` and `f32`, and checks error rejection.
 
-`frames.json` is a nonempty array of frame objects with `positions`, `cell`,
-`species` (atomic numbers), `pbc`, an optional `subset_sha256` (verified
-against the canonical frame descriptor when supplied; computed in Rust
-otherwise), and an optional `edges` array of `[sender, receiver, [ix, iy, iz]]`
-(when omitted, Rust builds the periodic multi-image neighbor list at the model
-cutoff; when supplied, edges are validated as zero-based symmetric directed
-pairs). `--ef-model`, `--frames`, and `--dtype` may be passed in any order.
+`--frames` accepts either a JSON array of frame objects or a multi-frame
+`.extxyz` file (with `Lattice="..."`, `pbc="..."`, and chemical symbols or
+atomic numbers). JSON frame objects have `positions`, `cell`, `species`
+(atomic numbers), `pbc`, an optional `subset_sha256` (verified against the
+canonical frame descriptor when supplied; computed in Rust otherwise), and an
+optional `edges` array of `[sender, receiver, [ix, iy, iz]]` (when omitted,
+Rust builds the periodic multi-image neighbor list at the model cutoff; when
+supplied, edges are validated as zero-based symmetric directed pairs).
+`--ef-model`, `--frames`, and `--dtype` may be passed in any order.
 
 ### Verification scope
 
 All numerical stages, analytic VJPs (both split `bar_W + dot` and direct
 `bar_r` routes), SO(3) rotation equivariance, periodic multi-image geometry,
 and full production dimensions (`89` species, `128` features) are verified
-offline against analytic finite differences and independent checks. Real
-MACE-MP-0b3 checkpoint parity against pinned PyTorch/`llmlip` reference outputs
-and paired 128 / 1,024 Si atom performance measurements were not run here
-because the checkpoint export and reference frames are not present on this
-host.
+offline in `cargo test` and `test_replay.py`. Against a local read-only
+`mace-mp-0b3-medium` `.e3rs` export (never committed to this repository), the
+converted replay model was additionally verified on `water3`, `benzene12`,
+`silicon32`, `silicon128`, `silicon1024`, and the 12-frame moved sequences of
+`benzene12` and `silicon32` (`29` frames total): all pass the `f32` vs `f64`
+energy/force accuracy gates (`max |F32 - F64| <= 6.4e-6 eV/Å`), central
+finite-difference force sweeps (`max err = 8.7e-10 eV/Å` on `water3`), and
+general SO(3) rotation equivariance (`|ΔE| <= 3.6e-15 eV`,
+`max |ΔF| <= 2.9e-14 eV/Å`). Direct comparison against regenerated PyTorch
+`torch_f64` reference rows and paired 1T/4T performance benchmarks against
+`llmlip.rs` were not run on this host (`torch` is not installed here).

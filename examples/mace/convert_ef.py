@@ -153,8 +153,12 @@ def convert_mp0b(folder: Path, manifest: dict, out_dir: Path) -> Path:
     if manifest.get("length_unit") != "angstrom" or manifest.get("energy_unit") != "eV":
         raise ValueError("unsupported physical units; expected angstrom and eV")
     geom = manifest["geometry"]
-    if geom.get("edge_vector") != "dst_minus_src" or not geom.get("directed_edges", False):
-        raise ValueError("geometry must declare dst_minus_src directed_edges=true")
+    if geom.get("edge_vector") not in ("R_j + shift - R_i", "dst_minus_src") or not geom.get(
+        "directed_edges", False
+    ):
+        raise ValueError(
+            "geometry must declare edge_vector='R_j + shift - R_i' (or 'dst_minus_src') and directed_edges=true"
+        )
     sh = manifest["spherical_harmonics"]
     if (
         sh.get("l_max") != 3

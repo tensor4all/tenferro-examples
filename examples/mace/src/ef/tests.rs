@@ -35,14 +35,22 @@ fn reference(p: &[Vec3; 4]) -> f64 {
     };
     let h0 = layer(x, 0.8, 0.1);
     let h1 = layer(h0, 0.6, 0.2);
-    let pair = edges.iter().map(|e| 0.06 * (-e.3).exp() * e.4).sum::<f64>();
-    1.2 * pair
-        + (0..4)
-            .map(|i| {
-                0.02 - 0.2 * x[i]
-                    + 1.2 * (0.4 * h0[i] + 0.3 * (0.7 * (h1[i] + 0.25 * h0[i])).tanh())
-            })
-            .sum::<f64>()
+    let scale = 1.2;
+    (0..4)
+        .map(|i| {
+            // Pair energy per node (0.5 * 0.12 = 0.06 per directed outgoing edge), scaled by `scale`
+            // per the energy-assembly contract `atomic_energy + scale * (pair + r0 + r1) + shift`.
+            let node_pair: f64 = edges
+                .iter()
+                .filter(|e| e.0 == i)
+                .map(|e| 0.5 * 0.12 * (-e.3).exp() * e.4)
+                .sum();
+            let readout0 = 0.4 * h0[i];
+            let readout1 = 0.3 * (0.7 * (h1[i] + 0.25 * h0[i])).tanh();
+            let atomic_energy = -0.2 * x[i];
+            atomic_energy + scale * (node_pair + readout0 + readout1) + 0.02
+        })
+        .sum::<f64>()
 }
 
 fn check_fd_sweep(

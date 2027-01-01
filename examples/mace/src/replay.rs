@@ -591,9 +591,141 @@ impl Frame {
     }
 }
 
+fn load_frames(frames_path: &Path, model: &LoadedModel) -> Result<Vec<Frame>> {
+    let text =
+        fs::read_to_string(frames_path).map_err(|e| format!("{}: {e}", frames_path.display()))?;
+    let trimmed = text.trim_start();
+    if trimmed.is_empty() {
+        return Err(format!("{}: empty frame set", frames_path.display()).into());
+    }
+    if trimmed.starts_with('[') || trimmed.starts_with('{') {
+        let frames: Vec<Frame> =
+            serde_json::from_str(trimmed).map_err(|e| format!("{}: {e}", frames_path.display()))?;
+        return Ok(frames);
+    }
+    parse_extxyz_frames(&text, model).map_err(|e| format!("{}: {e}", frames_path.display()).into())
+}
+
+fn extract_quoted_field<'a>(header: &'a str, key: &str) -> Option<&'a str> {
+    let needle = format!("{key}=\"");
+    let start = header.find(&needle)? + needle.len();
+    let rest = &header[start..];
+    let end = rest.find('"')?;
+    Some(&rest[..end])
+}
+
+fn parse_extxyz_frames(text: &str, model: &LoadedModel) -> Result<Vec<Frame>> {
+    let sym_map: HashMap<&str, u32> = match model {
+        LoadedModel::Mp0b(m) => m
+            .type_names
+            .iter()
+            .zip(&m.atomic_numbers)
+            .map(|(s, &z)| (s.as_str(), z))
+            .collect(),
+        LoadedModel::Example(_) => HashMap::new(),
+    };
+    let lines: Vec<&str> = text.lines().collect();
+    let mut frames = Vec::new();
+    let mut idx = 0usize;
+    while idx < lines.len() {
+        while idx < lines.len() && lines[idx].trim().is_empty() {
+            idx += 1;
+        }
+        if idx >= lines.len() {
+            break;
+        }
+        let natoms: usize = lines[idx]
+            .trim()
+            .parse()
+            .map_err(|_| format!("invalid extxyz atom count at line {}", idx + 1))?;
+        if natoms == 0 {
+            return Err(format!("zero atoms in extxyz frame at line {}", idx + 1).into());
+        }
+        if idx + 1 + natoms >= lines.len() {
+            return Err(format!("truncated extxyz frame at line {}", idx + 1).into());
+        }
+        let header = lines[idx + 1];
+        let cell: [Vec3; 3] = if let Some(lat) = extract_quoted_field(header, "Lattice") {
+            let vals: Vec<f64> = lat
+                .split_whitespace()
+                .map(|t| t.parse::<f64>())
+                .collect::<std::result::Result<Vec<_>, _>>()
+                .map_err(|_| format!("invalid Lattice float in extxyz line {}", idx + 2))?;
+            if vals.len() != 9 || vals.iter().any(|v| !v.is_finite()) {
+                return Err(
+                    format!("Lattice must have 9 finite floats at line {}", idx + 2).into(),
+                );
+            }
+            [
+                [vals[0], vals[1], vals[2]],
+                [vals[3], vals[4], vals[5]],
+                [vals[6], vals[7], vals[8]],
+            ]
+        } else {
+            [[0.0; 3]; 3]
+        };
+        let pbc: [bool; 3] = if let Some(pbc_str) = extract_quoted_field(header, "pbc") {
+            let flags: Vec<bool> = pbc_str
+                .split_whitespace()
+                .map(|t| match t {
+                    "T" | "t" | "true" | "True" | "1" => Ok(true),
+                    "F" | "f" | "false" | "False" | "0" => Ok(false),
+                    _ => Err(format!("invalid pbc token {t:?} at line {}", idx + 2)),
+                })
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            if flags.len() != 3 {
+                return Err(format!("pbc must have 3 flags at line {}", idx + 2).into());
+            }
+            [flags[0], flags[1], flags[2]]
+        } else {
+            [false; 3]
+        };
+
+        let mut species = Vec::with_capacity(natoms);
+        let mut positions = Vec::with_capacity(natoms);
+        for row_offset in 0..natoms {
+            let line_no = idx + 3 + row_offset;
+            let cols: Vec<&str> = lines[idx + 2 + row_offset].split_whitespace().collect();
+            if cols.len() < 4 {
+                return Err(format!("expected species + 3 coords at extxyz line {line_no}").into());
+            }
+            let z = if let Ok(num) = cols[0].parse::<u32>() {
+                num
+            } else if let Some(&z) = sym_map.get(cols[0]) {
+                z
+            } else {
+                return Err(
+                    format!("unknown species {:?} at extxyz line {line_no}", cols[0]).into(),
+                );
+            };
+            let x: f64 = cols[1]
+                .parse()
+                .map_err(|_| format!("invalid x coord at extxyz line {line_no}"))?;
+            let y: f64 = cols[2]
+                .parse()
+                .map_err(|_| format!("invalid y coord at extxyz line {line_no}"))?;
+            let zc: f64 = cols[3]
+                .parse()
+                .map_err(|_| format!("invalid z coord at extxyz line {line_no}"))?;
+            species.push(z);
+            positions.push([x, y, zc]);
+        }
+        frames.push(Frame {
+            subset_sha256: None,
+            species,
+            positions,
+            cell,
+            pbc,
+            edges: None,
+        });
+        idx += 2 + natoms;
+    }
+    Ok(frames)
+}
+
 pub(crate) fn run(model_path: &Path, frames_path: &Path, dtype: Dtype) -> Result<()> {
     let model = load_model(model_path)?;
-    let frames: Vec<Frame> = load(frames_path)?;
+    let frames = load_frames(frames_path, &model)?;
     if frames.is_empty() {
         return Err(format!("{}: empty frame set", frames_path.display()).into());
     }
@@ -1148,6 +1280,23 @@ mod tests {
 
         run(&model_path, &frames_path, Dtype::F64)?;
         run(&model_path, &frames_path, Dtype::F32)?;
+
+        // Direct .extxyz frame loading (chemical symbols mapped via model type_names).
+        let extxyz_path = dir.join("frames.extxyz");
+        fs::write(
+            &extxyz_path,
+            "3\nLattice=\"4.5 0 0 0 20 0 0 0 20\" Properties=species:S:1:pos:R:3 pbc=\"T F F\"\n\
+             O 0.0 0.0 0.0\nSi 1.3 0.5 0.1\nSi 0.2 1.8 1.4\n",
+        )?;
+        run(&model_path, &extxyz_path, Dtype::F64)?;
+        fs::write(
+            &extxyz_path,
+            "1\nLattice=\"4 0 0 0 4 0 0 0 4\" pbc=\"T T T\"\nXe 0.0 0.0 0.0\n",
+        )?;
+        assert!(run(&model_path, &extxyz_path, Dtype::F64)
+            .unwrap_err()
+            .to_string()
+            .contains("unknown species"));
 
         // Reject strict_production=true on wrong dimensions (num_features=4 != 128).
         let mut strict_bad = meta.clone();
