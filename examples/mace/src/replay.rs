@@ -1,12 +1,20 @@
-//! File adapter for the local replay models and frame sets.
-use std::{collections::HashSet, fs::File, io::BufReader, path::Path};
+//! File adapter for local replay exports (`mace-mp0b-runtime-plan-v1` and
+//! `mace-ef-example-v1`) and JSON frame sets.
+use std::{
+    collections::{HashMap, HashSet},
+    fs::{self, File},
+    io::BufReader,
+    path::{Component, Path, PathBuf},
+};
 
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{json, Value};
 
 use crate::{
     ef::{self, Parameters},
     geometry::{Edge, Vec3},
+    interaction::ConvTpPlan,
+    mp0b::{ContractionBlockNames, Mp0bModel, TensorRecord, MP0B_SCHEMA},
     Result,
 };
 
@@ -18,10 +26,96 @@ pub(crate) enum Dtype {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Model {
+struct ExampleModel {
     schema: String,
     normalization: String,
     parameters: Parameters,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PairRepulsionReplay {
+    #[serde(rename = "type")]
+    kind: String,
+    polynomial_cutoff_p: usize,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ConvTpPlanReplay {
+    layer: usize,
+    irreps_in1: String,
+    irreps_in2: String,
+    irreps_out: String,
+    weight_numel: usize,
+    instruction_in1_segment: Vec<usize>,
+    instruction_in2_segment: Vec<usize>,
+    instruction_out_segment: Vec<usize>,
+    instruction_cg_offset: Vec<usize>,
+    instruction_cg_len: Vec<usize>,
+    instruction_weight_offset: Vec<usize>,
+    instruction_path_weight: Vec<f64>,
+    cg_i_m: Vec<usize>,
+    cg_j_m: Vec<usize>,
+    cg_k_m: Vec<usize>,
+    cg_value: Vec<f64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ContractionBlockReplay {
+    kind: String,
+    outputs: usize,
+    u_tensors: [String; 3],
+    weight_tensors: [String; 3],
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BinaryTensorEntry {
+    name: String,
+    shape: Vec<usize>,
+    dtype: String,
+    byte_offset: usize,
+    byte_len: usize,
+    sha256: String,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Mp0bReplaySpec {
+    schema: String,
+    #[serde(default = "default_true")]
+    strict_production: bool,
+    atomic_numbers: Vec<u32>,
+    #[serde(default)]
+    type_names: Vec<String>,
+    cutoff: f64,
+    l_max: usize,
+    num_bessel: usize,
+    polynomial_cutoff_p: usize,
+    distance_transform: String,
+    #[serde(default)]
+    pair_repulsion: Option<PairRepulsionReplay>,
+    num_features: usize,
+    mlp_hidden: usize,
+    readout1_hidden: usize,
+    sh_normalization: String,
+    conv_tp_plans: Vec<ConvTpPlanReplay>,
+    product0_blocks: Vec<ContractionBlockReplay>,
+    product1_blocks: Vec<ContractionBlockReplay>,
+    weights_file: PathBuf,
+    weights_sha256: String,
+    tensors: Vec<BinaryTensorEntry>,
+}
+
+enum LoadedModel {
+    Example(Box<ExampleModel>),
+    Mp0b(Box<Mp0bModel>),
 }
 
 #[derive(Deserialize)]
@@ -33,7 +127,8 @@ struct Frame {
     positions: Vec<Vec3>,
     cell: [Vec3; 3],
     pbc: [bool; 3],
-    edges: Vec<Edge>,
+    #[serde(default)]
+    edges: Option<Vec<Edge>>,
 }
 
 /// Deterministic SHA-256 of the canonical little-endian frame descriptor:
@@ -151,7 +246,242 @@ fn load<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
     read().map_err(|e| format!("{}: {e}", path.display()).into())
 }
 
-impl Model {
+fn resolve_relative_file(base_dir: &Path, rel: &Path) -> Result<PathBuf> {
+    if rel.is_absolute()
+        || rel.components().any(|c| {
+            matches!(
+                c,
+                Component::ParentDir | Component::RootDir | Component::Prefix(_)
+            )
+        })
+    {
+        return Err(format!("invalid relative weights path {:?}", rel).into());
+    }
+    let base_canon = base_dir
+        .canonicalize()
+        .map_err(|e| format!("cannot canonicalize model directory: {e}"))?;
+    let candidate = base_dir.join(rel);
+    let canon = candidate
+        .canonicalize()
+        .map_err(|e| format!("cannot open weights file {}: {e}", candidate.display()))?;
+    if !canon.starts_with(&base_canon) || !canon.is_file() {
+        return Err(format!("weights path {:?} escapes model directory", rel).into());
+    }
+    Ok(canon)
+}
+
+fn load_model(model_path: &Path) -> Result<LoadedModel> {
+    let raw: Value = load(model_path)?;
+    let schema = raw
+        .get("schema")
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("{}: missing string \"schema\" field", model_path.display()))?;
+    match schema {
+        "mace-ef-example-v1" => {
+            let model: ExampleModel = serde_json::from_value(raw)
+                .map_err(|e| format!("{}: {e}", model_path.display()))?;
+            model
+                .validate()
+                .map_err(|e| format!("{}: {e}", model_path.display()))?;
+            Ok(LoadedModel::Example(Box::new(model)))
+        }
+        MP0B_SCHEMA => {
+            let spec: Mp0bReplaySpec = serde_json::from_value(raw)
+                .map_err(|e| format!("{}: {e}", model_path.display()))?;
+            let base_dir = model_path
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or_else(|| Path::new("."));
+            let mp0b = load_mp0b_model(spec, base_dir)
+                .map_err(|e| format!("{}: {e}", model_path.display()))?;
+            Ok(LoadedModel::Mp0b(Box::new(mp0b)))
+        }
+        other => Err(format!(
+            "{}: unsupported model schema {other:?}; expected {MP0B_SCHEMA:?} or \"mace-ef-example-v1\"",
+            model_path.display()
+        )
+        .into()),
+    }
+}
+
+fn load_mp0b_model(spec: Mp0bReplaySpec, base_dir: &Path) -> Result<Mp0bModel> {
+    let use_agnesi = match spec.distance_transform.as_str() {
+        "Agnesi" => true,
+        "None" => false,
+        other => {
+            return Err(format!(
+                "unknown distance_transform {other:?}; expected \"Agnesi\" or \"None\""
+            )
+            .into())
+        }
+    };
+    let pair_repulsion_cutoff_p = match &spec.pair_repulsion {
+        None => None,
+        Some(p) if p.kind == "zbl" => Some(p.polynomial_cutoff_p),
+        Some(p) => {
+            return Err(
+                format!("unknown pair_repulsion type {:?}; expected \"zbl\"", p.kind).into(),
+            )
+        }
+    };
+
+    if spec.conv_tp_plans.len() != 2 {
+        return Err(format!("expected 2 conv_tp_plans, got {}", spec.conv_tp_plans.len()).into());
+    }
+    let mut plan0 = None;
+    let mut plan1 = None;
+    for raw_plan in &spec.conv_tp_plans {
+        let built = ConvTpPlan::from_raw(
+            &raw_plan.irreps_in1,
+            &raw_plan.irreps_in2,
+            &raw_plan.irreps_out,
+            raw_plan.weight_numel,
+            &raw_plan.instruction_in1_segment,
+            &raw_plan.instruction_in2_segment,
+            &raw_plan.instruction_out_segment,
+            &raw_plan.instruction_cg_offset,
+            &raw_plan.instruction_cg_len,
+            &raw_plan.instruction_weight_offset,
+            &raw_plan.instruction_path_weight,
+            &raw_plan.cg_i_m,
+            &raw_plan.cg_j_m,
+            &raw_plan.cg_k_m,
+            &raw_plan.cg_value,
+        )?;
+        match raw_plan.layer {
+            0 if plan0.is_none() => plan0 = Some(built),
+            1 if plan1.is_none() => plan1 = Some(built),
+            other => return Err(format!("invalid or duplicate conv_tp_plans layer {other}").into()),
+        }
+    }
+    let conv_tp_plans = [
+        plan0.ok_or("missing conv_tp_plans layer 0")?,
+        plan1.ok_or("missing conv_tp_plans layer 1")?,
+    ];
+
+    let weights_path = resolve_relative_file(base_dir, &spec.weights_file)?;
+    let raw_bytes = fs::read(&weights_path)
+        .map_err(|e| format!("failed reading {}: {e}", weights_path.display()))?;
+    let actual_weights_sha = sha256_hex(&raw_bytes);
+    if !actual_weights_sha.eq_ignore_ascii_case(&spec.weights_sha256) {
+        return Err(format!(
+            "weights_file checksum mismatch: declared {}, actual {actual_weights_sha}",
+            spec.weights_sha256
+        )
+        .into());
+    }
+
+    let mut tensors = HashMap::with_capacity(spec.tensors.len());
+    for entry in spec.tensors {
+        if tensors.contains_key(&entry.name) {
+            return Err(format!("duplicate tensor {:?}", entry.name).into());
+        }
+        let elem_bytes = match entry.dtype.as_str() {
+            "f64" => 8usize,
+            "f32" => 4usize,
+            other => {
+                return Err(
+                    format!("unsupported tensor dtype {other:?} for {:?}", entry.name).into(),
+                )
+            }
+        };
+        let numel = entry
+            .shape
+            .iter()
+            .try_fold(1usize, |acc, &d| acc.checked_mul(d))
+            .ok_or_else(|| format!("tensor {:?} shape overflow", entry.name))?;
+        let expected_len = numel
+            .checked_mul(elem_bytes)
+            .ok_or_else(|| format!("tensor {:?} byte length overflow", entry.name))?;
+        if entry.byte_len != expected_len {
+            return Err(format!(
+                "tensor {:?} byte_len {} != expected {expected_len}",
+                entry.name, entry.byte_len
+            )
+            .into());
+        }
+        let end = entry
+            .byte_offset
+            .checked_add(entry.byte_len)
+            .filter(|&e| e <= raw_bytes.len())
+            .ok_or_else(|| {
+                format!(
+                    "tensor {:?} slice out of bounds of weights file",
+                    entry.name
+                )
+            })?;
+        let slice = &raw_bytes[entry.byte_offset..end];
+        let actual_sha = sha256_hex(slice);
+        if !actual_sha.eq_ignore_ascii_case(&entry.sha256) {
+            return Err(format!(
+                "tensor {:?} checksum mismatch: declared {}, actual {actual_sha}",
+                entry.name, entry.sha256
+            )
+            .into());
+        }
+        let values: Vec<f64> = if elem_bytes == 8 {
+            slice
+                .as_chunks::<8>()
+                .0
+                .iter()
+                .map(|&b| f64::from_le_bytes(b))
+                .collect()
+        } else {
+            slice
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|&b| f64::from(f32::from_le_bytes(b)))
+                .collect()
+        };
+        if values.iter().any(|v| !v.is_finite()) {
+            return Err(format!("nonfinite value in tensor {:?}", entry.name).into());
+        }
+        tensors.insert(
+            entry.name,
+            TensorRecord {
+                shape: entry.shape,
+                values,
+            },
+        );
+    }
+
+    let map_blocks = |blocks: Vec<ContractionBlockReplay>| -> Vec<ContractionBlockNames> {
+        blocks
+            .into_iter()
+            .map(|b| ContractionBlockNames {
+                kind: b.kind,
+                outputs: b.outputs,
+                u_tensors: b.u_tensors,
+                weight_tensors: b.weight_tensors,
+            })
+            .collect()
+    };
+
+    let model = Mp0bModel {
+        schema: spec.schema,
+        atomic_numbers: spec.atomic_numbers,
+        type_names: spec.type_names,
+        cutoff: spec.cutoff,
+        l_max: spec.l_max,
+        num_bessel: spec.num_bessel,
+        polynomial_cutoff_p: spec.polynomial_cutoff_p,
+        use_agnesi,
+        pair_repulsion_cutoff_p,
+        num_features: spec.num_features,
+        mlp_hidden: spec.mlp_hidden,
+        readout1_hidden: spec.readout1_hidden,
+        sh_normalization: spec.sh_normalization,
+        conv_tp_plans,
+        product0_blocks: map_blocks(spec.product0_blocks),
+        product1_blocks: map_blocks(spec.product1_blocks),
+        tensors,
+    };
+    model.validate(spec.strict_production)?;
+    Ok(model)
+}
+
+impl ExampleModel {
     fn validate(&self) -> Result<()> {
         if self.schema != "mace-ef-example-v1" {
             return Err(format!(
@@ -205,7 +535,7 @@ impl Model {
 }
 
 impl Frame {
-    fn validate(&self) -> Result<String> {
+    fn validate(&self, require_edges: bool) -> Result<String> {
         let n = self.positions.len();
         if n == 0 || self.species.len() != n {
             return Err("invalid positions/species dimensions".into());
@@ -227,59 +557,92 @@ impl Frame {
                 .into());
             }
         }
-        let mut unique = HashSet::new();
-        for (i, &(src, dst, image)) in self.edges.iter().enumerate() {
-            if src >= n
-                || dst >= n
-                || (src == dst && image == [0; 3])
-                || image
-                    .into_iter()
-                    .zip(self.pbc)
-                    .any(|(s, periodic)| !periodic && s != 0)
-            {
-                return Err(format!("invalid edge {i}: {src}->{dst}, image {image:?}").into());
+        if let Some(edges) = &self.edges {
+            let mut unique = HashSet::new();
+            for (i, &(src, dst, image)) in edges.iter().enumerate() {
+                if src >= n
+                    || dst >= n
+                    || (src == dst && image == [0; 3])
+                    || image
+                        .into_iter()
+                        .zip(self.pbc)
+                        .any(|(s, periodic)| !periodic && s != 0)
+                {
+                    return Err(format!("invalid edge {i}: {src}->{dst}, image {image:?}").into());
+                }
+                if !unique.insert((src, dst, image)) {
+                    return Err(format!("duplicate edge {i}").into());
+                }
             }
-            if !unique.insert((src, dst, image)) {
-                return Err(format!("duplicate edge {i}").into());
+            for &(src, dst, image) in edges {
+                let opposite = image.map(|s| -i64::from(s));
+                if opposite.iter().any(|&s| i32::try_from(s).is_err())
+                    || !unique.contains(&(dst, src, opposite.map(|s| s as i32)))
+                {
+                    return Err(
+                        format!("missing reverse edge for {src}->{dst}, image {image:?}").into(),
+                    );
+                }
             }
-        }
-        for &(src, dst, image) in &self.edges {
-            let opposite = image.map(|s| -i64::from(s));
-            if opposite.iter().any(|&s| i32::try_from(s).is_err())
-                || !unique.contains(&(dst, src, opposite.map(|s| s as i32)))
-            {
-                return Err(
-                    format!("missing reverse edge for {src}->{dst}, image {image:?}").into(),
-                );
-            }
+        } else if require_edges {
+            return Err("missing required edges list".into());
         }
         Ok(computed)
     }
 }
 
 pub(crate) fn run(model_path: &Path, frames_path: &Path, dtype: Dtype) -> Result<()> {
-    let model: Model = load(model_path)?;
-    model
-        .validate()
-        .map_err(|e| format!("{}: {e}", model_path.display()))?;
+    let model = load_model(model_path)?;
     let frames: Vec<Frame> = load(frames_path)?;
     if frames.is_empty() {
         return Err(format!("{}: empty frame set", frames_path.display()).into());
     }
     for (i, frame) in frames.into_iter().enumerate() {
         let evaluate = || -> Result<_> {
-            let hash = frame.validate()?;
-            let replay = match dtype {
-                Dtype::F32 => ef::replay::<f32>,
-                Dtype::F64 => ef::replay::<f64>,
+            let hash = frame.validate(false)?;
+            let (energy, forces) = match &model {
+                LoadedModel::Example(ex) => {
+                    let edges = match &frame.edges {
+                        Some(edges) => edges.clone(),
+                        None => crate::geometry::build_directed_edges(
+                            &frame.positions,
+                            &frame.cell,
+                            frame.pbc,
+                            crate::radial::CUTOFF,
+                        )?
+                        .into_iter()
+                        .map(|e| (e.src, e.dst, e.shift))
+                        .collect(),
+                    };
+                    let replay = match dtype {
+                        Dtype::F32 => ef::replay::<f32>,
+                        Dtype::F64 => ef::replay::<f64>,
+                    };
+                    replay(
+                        &ex.parameters,
+                        &frame.positions,
+                        &frame.cell,
+                        &frame.species,
+                        &edges,
+                    )?
+                }
+                LoadedModel::Mp0b(mp0b) => match dtype {
+                    Dtype::F32 => mp0b.evaluate::<f32>(
+                        &frame.positions,
+                        &frame.cell,
+                        frame.pbc,
+                        &frame.species,
+                        frame.edges.as_deref(),
+                    )?,
+                    Dtype::F64 => mp0b.evaluate::<f64>(
+                        &frame.positions,
+                        &frame.cell,
+                        frame.pbc,
+                        &frame.species,
+                        frame.edges.as_deref(),
+                    )?,
+                },
             };
-            let (energy, forces) = replay(
-                &model.parameters,
-                &frame.positions,
-                &frame.cell,
-                &frame.species,
-                &frame.edges,
-            )?;
             Ok((hash, energy, forces))
         };
         let (hash, energy, forces) =
@@ -297,8 +660,8 @@ mod tests {
     use super::*;
     use std::fs;
 
-    fn sample_model() -> Model {
-        Model {
+    fn sample_model() -> ExampleModel {
+        ExampleModel {
             schema: "mace-ef-example-v1".into(),
             normalization: "density-plus-one".into(),
             parameters: Parameters {
@@ -332,14 +695,14 @@ mod tests {
             positions,
             cell,
             pbc,
-            edges: vec![
+            edges: Some(vec![
                 (0, 1, [0, 0, 0]),
                 (1, 0, [0, 0, 0]),
                 (0, 1, [-1, 0, 0]),
                 (1, 0, [1, 0, 0]),
                 (0, 2, [0, 0, 0]),
                 (2, 0, [0, 0, 0]),
-            ],
+            ]),
         }
     }
 
@@ -418,20 +781,20 @@ mod tests {
 
     #[test]
     fn frame_validation_rejects_invalid_inputs() {
-        assert!(sample_frame().validate().is_ok());
+        assert!(sample_frame().validate(true).is_ok());
 
         // Missing subset_sha256 is computed deterministically from frame geometry.
         let mut no_hash = sample_frame();
         no_hash.subset_sha256 = None;
         assert_eq!(
-            no_hash.validate().unwrap(),
+            no_hash.validate(true).unwrap(),
             sample_frame().subset_sha256.unwrap()
         );
 
         let mut bad = sample_frame();
         bad.subset_sha256 = Some("not-a-hash".into());
         assert!(bad
-            .validate()
+            .validate(true)
             .unwrap_err()
             .to_string()
             .contains("invalid structure hash"));
@@ -439,7 +802,7 @@ mod tests {
         let mut bad = sample_frame();
         bad.subset_sha256 = Some("0".repeat(64));
         assert!(bad
-            .validate()
+            .validate(true)
             .unwrap_err()
             .to_string()
             .contains("structure hash mismatch"));
@@ -447,7 +810,7 @@ mod tests {
         let mut bad = sample_frame();
         bad.species.pop();
         assert!(bad
-            .validate()
+            .validate(true)
             .unwrap_err()
             .to_string()
             .contains("invalid positions/species dimensions"));
@@ -455,39 +818,39 @@ mod tests {
         let mut bad = sample_frame();
         bad.positions[0][0] = f64::NAN;
         assert!(bad
-            .validate()
+            .validate(true)
             .unwrap_err()
             .to_string()
             .contains("nonfinite"));
 
         let mut bad = sample_frame();
-        bad.edges.push((0, 0, [0, 0, 0]));
+        bad.edges.as_mut().unwrap().push((0, 0, [0, 0, 0]));
         assert!(bad
-            .validate()
+            .validate(true)
             .unwrap_err()
             .to_string()
             .contains("invalid edge"));
 
         let mut bad = sample_frame();
-        bad.edges.push((0, 1, [0, 1, 0]));
+        bad.edges.as_mut().unwrap().push((0, 1, [0, 1, 0]));
         assert!(bad
-            .validate()
+            .validate(true)
             .unwrap_err()
             .to_string()
             .contains("invalid edge"));
 
         let mut bad = sample_frame();
-        bad.edges.push((0, 1, [0, 0, 0]));
+        bad.edges.as_mut().unwrap().push((0, 1, [0, 0, 0]));
         assert!(bad
-            .validate()
+            .validate(true)
             .unwrap_err()
             .to_string()
             .contains("duplicate edge"));
 
         let mut bad = sample_frame();
-        bad.edges.pop();
+        bad.edges.as_mut().unwrap().pop();
         assert!(bad
-            .validate()
+            .validate(true)
             .unwrap_err()
             .to_string()
             .contains("missing reverse edge"));
@@ -554,6 +917,271 @@ mod tests {
         // Malformed JSON.
         fs::write(&frames_path, "{not json")?;
         assert!(run(&model_path, &frames_path, Dtype::F64).is_err());
+
+        let _ = fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn replay_run_mp0b_binary_bundle_and_errors() -> Result<()> {
+        use crate::mp0b::tests::build_synthetic_mp0b_model;
+
+        let dir = std::env::temp_dir().join(format!("mace-mp0b-replay-{}", std::process::id()));
+        fs::create_dir_all(&dir)?;
+        let model = build_synthetic_mp0b_model(vec![8, 14], 4, 8, 4);
+
+        // Serialize flat little-endian f64 weights + replay metadata JSON.
+        let mut blob = Vec::<u8>::new();
+        let mut tensor_entries = Vec::new();
+        let mut names: Vec<_> = model.tensors.keys().cloned().collect();
+        names.sort();
+        for name in names {
+            let rec = &model.tensors[&name];
+            let offset = blob.len();
+            let mut raw = Vec::with_capacity(rec.values.len() * 8);
+            for &v in &rec.values {
+                raw.extend_from_slice(&v.to_le_bytes());
+            }
+            let sha = sha256_hex(&raw);
+            blob.extend_from_slice(&raw);
+            tensor_entries.push(json!({
+                "name": name,
+                "shape": rec.shape,
+                "dtype": "f64",
+                "byte_offset": offset,
+                "byte_len": raw.len(),
+                "sha256": sha,
+            }));
+        }
+        let weights_sha = sha256_hex(&blob);
+        fs::write(dir.join("weights.bin"), &blob)?;
+
+        // Rebuild raw instruction arrays for the two test plans.
+        let pack_plan = |layer: usize, f: usize| {
+            if layer == 0 {
+                let mut i1 = Vec::new();
+                let mut i2 = Vec::new();
+                let mut os = Vec::new();
+                let mut co = Vec::new();
+                let mut cl = Vec::new();
+                let mut wo = Vec::new();
+                let mut pw = Vec::new();
+                let mut ci = Vec::new();
+                let mut cj = Vec::new();
+                let mut ck = Vec::new();
+                let mut cv = Vec::new();
+                for (l, dim) in [1usize, 3, 5, 7].into_iter().enumerate() {
+                    let off = cv.len();
+                    for m in 0..dim {
+                        ci.push(0);
+                        cj.push(m);
+                        ck.push(m);
+                        cv.push(1.0);
+                    }
+                    for c in 0..f {
+                        i1.push(c);
+                        i2.push(l);
+                        os.push(l * f + c);
+                        co.push(off);
+                        cl.push(dim);
+                        wo.push(l * f + c);
+                        pw.push((dim as f64).sqrt());
+                    }
+                }
+                json!({
+                    "layer": 0,
+                    "irreps_in1": format!("{f}x0e"),
+                    "irreps_in2": "1x0e+1x1o+1x2e+1x3o",
+                    "irreps_out": format!("{f}x0e+{f}x1o+{f}x2e+{f}x3o"),
+                    "weight_numel": 4 * f,
+                    "instruction_in1_segment": i1,
+                    "instruction_in2_segment": i2,
+                    "instruction_out_segment": os,
+                    "instruction_cg_offset": co,
+                    "instruction_cg_len": cl,
+                    "instruction_weight_offset": wo,
+                    "instruction_path_weight": pw,
+                    "cg_i_m": ci,
+                    "cg_j_m": cj,
+                    "cg_k_m": ck,
+                    "cg_value": cv,
+                })
+            } else {
+                let path_meta: [(usize, usize, usize); 10] = [
+                    (0, 0, 0),
+                    (1, 1, 0),
+                    (0, 1, 1),
+                    (1, 0, 1),
+                    (1, 2, 1),
+                    (0, 2, 2),
+                    (1, 1, 2),
+                    (1, 3, 2),
+                    (0, 3, 3),
+                    (1, 2, 3),
+                ];
+                let mut i1 = Vec::new();
+                let mut i2 = Vec::new();
+                let mut os = Vec::new();
+                let mut co = Vec::new();
+                let mut cl = Vec::new();
+                let mut wo = Vec::new();
+                let mut pw = Vec::new();
+                let mut ci = Vec::new();
+                let mut cj = Vec::new();
+                let mut ck = Vec::new();
+                let mut cv = Vec::new();
+                for (b, &(in1_blk, in2_l, out_l)) in path_meta.iter().enumerate() {
+                    let off = cv.len();
+                    ci.push(0);
+                    cj.push(0);
+                    ck.push(0);
+                    cv.push(1.0);
+                    for c in 0..f {
+                        i1.push(in1_blk * f + c);
+                        i2.push(in2_l);
+                        os.push(b * f + c);
+                        co.push(off);
+                        cl.push(1);
+                        wo.push(b * f + c);
+                        pw.push(((2 * out_l + 1) as f64).sqrt());
+                    }
+                }
+                json!({
+                    "layer": 1,
+                    "irreps_in1": format!("{f}x0e+{f}x1o"),
+                    "irreps_in2": "1x0e+1x1o+1x2e+1x3o",
+                    "irreps_out": format!("{f}x0e+{f}x0e+{f}x1o+{f}x1o+{f}x1o+{f}x2e+{f}x2e+{f}x2e+{f}x3o+{f}x3o"),
+                    "weight_numel": 10 * f,
+                    "instruction_in1_segment": i1,
+                    "instruction_in2_segment": i2,
+                    "instruction_out_segment": os,
+                    "instruction_cg_offset": co,
+                    "instruction_cg_len": cl,
+                    "instruction_weight_offset": wo,
+                    "instruction_path_weight": pw,
+                    "cg_i_m": ci,
+                    "cg_j_m": cj,
+                    "cg_k_m": ck,
+                    "cg_value": cv,
+                })
+            }
+        };
+
+        let meta = json!({
+            "schema": MP0B_SCHEMA,
+            "strict_production": false,
+            "atomic_numbers": [8, 14],
+            "type_names": ["O", "Si"],
+            "cutoff": 6.0,
+            "l_max": 3,
+            "num_bessel": 10,
+            "polynomial_cutoff_p": 5,
+            "distance_transform": "Agnesi",
+            "pair_repulsion": {"type": "zbl", "polynomial_cutoff_p": 5},
+            "num_features": 4,
+            "mlp_hidden": 8,
+            "readout1_hidden": 4,
+            "sh_normalization": "component",
+            "conv_tp_plans": [pack_plan(0, 4), pack_plan(1, 4)],
+            "product0_blocks": [
+                {
+                    "kind": "scalar", "outputs": 1,
+                    "u_tensors": [
+                        "products.0.symmetric_contractions.contractions.0.U_matrix_1",
+                        "products.0.symmetric_contractions.contractions.0.U_matrix_2",
+                        "products.0.symmetric_contractions.contractions.0.U_matrix_3"
+                    ],
+                    "weight_tensors": [
+                        "products.0.symmetric_contractions.contractions.0.weights.0",
+                        "products.0.symmetric_contractions.contractions.0.weights.1",
+                        "products.0.symmetric_contractions.contractions.0.weights_max"
+                    ]
+                },
+                {
+                    "kind": "vector", "outputs": 3,
+                    "u_tensors": [
+                        "products.0.symmetric_contractions.contractions.1.U_matrix_1",
+                        "products.0.symmetric_contractions.contractions.1.U_matrix_2",
+                        "products.0.symmetric_contractions.contractions.1.U_matrix_3"
+                    ],
+                    "weight_tensors": [
+                        "products.0.symmetric_contractions.contractions.1.weights.0",
+                        "products.0.symmetric_contractions.contractions.1.weights.1",
+                        "products.0.symmetric_contractions.contractions.1.weights_max"
+                    ]
+                }
+            ],
+            "product1_blocks": [
+                {
+                    "kind": "scalar", "outputs": 1,
+                    "u_tensors": [
+                        "products.1.symmetric_contractions.contractions.0.U_matrix_1",
+                        "products.1.symmetric_contractions.contractions.0.U_matrix_2",
+                        "products.1.symmetric_contractions.contractions.0.U_matrix_3"
+                    ],
+                    "weight_tensors": [
+                        "products.1.symmetric_contractions.contractions.0.weights.0",
+                        "products.1.symmetric_contractions.contractions.0.weights.1",
+                        "products.1.symmetric_contractions.contractions.0.weights_max"
+                    ]
+                }
+            ],
+            "weights_file": "weights.bin",
+            "weights_sha256": weights_sha,
+            "tensors": tensor_entries,
+        });
+
+        let model_path = dir.join("model.json");
+        let frames_path = dir.join("frames.json");
+        fs::write(&model_path, meta.to_string())?;
+        // Omit `edges` to test periodic neighbor construction from (cell, positions, pbc).
+        fs::write(
+            &frames_path,
+            json!([{
+                "species": [8, 14, 14],
+                "positions": [[0.0, 0.0, 0.0], [1.3, 0.5, 0.1], [0.2, 1.8, 1.4]],
+                "cell": [[4.5, 0.0, 0.0], [0.0, 20.0, 0.0], [0.0, 0.0, 20.0]],
+                "pbc": [true, false, false]
+            }])
+            .to_string(),
+        )?;
+
+        run(&model_path, &frames_path, Dtype::F64)?;
+        run(&model_path, &frames_path, Dtype::F32)?;
+
+        // Reject strict_production=true on wrong dimensions (num_features=4 != 128).
+        let mut strict_bad = meta.clone();
+        strict_bad["strict_production"] = json!(true);
+        fs::write(&model_path, strict_bad.to_string())?;
+        assert!(run(&model_path, &frames_path, Dtype::F64).is_err());
+
+        // Reject unknown SH normalization.
+        let mut bad_norm = meta.clone();
+        bad_norm["sh_normalization"] = json!("norm");
+        fs::write(&model_path, bad_norm.to_string())?;
+        assert!(run(&model_path, &frames_path, Dtype::F64)
+            .unwrap_err()
+            .to_string()
+            .contains("unknown spherical-harmonics normalization"));
+
+        // Reject path traversal in weights_file.
+        let mut bad_path = meta.clone();
+        bad_path["weights_file"] = json!("../weights.bin");
+        fs::write(&model_path, bad_path.to_string())?;
+        assert!(run(&model_path, &frames_path, Dtype::F64)
+            .unwrap_err()
+            .to_string()
+            .contains("invalid relative weights path"));
+
+        // Reject tampered weights checksum.
+        fs::write(&model_path, meta.to_string())?;
+        let mut corrupted = blob.clone();
+        corrupted[0] ^= 0xff;
+        fs::write(dir.join("weights.bin"), &corrupted)?;
+        assert!(run(&model_path, &frames_path, Dtype::F64)
+            .unwrap_err()
+            .to_string()
+            .contains("checksum mismatch"));
 
         let _ = fs::remove_dir_all(&dir);
         Ok(())

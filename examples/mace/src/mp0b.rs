@@ -1131,7 +1131,7 @@ impl Mp0bModel {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn det_vec(len: usize, seed: f64, amp: f64) -> Vec<f64> {
@@ -1553,10 +1553,10 @@ mod tests {
             let mut u3 = vec![0.0; 16 * 16 * 16];
             u3[0] = 1.0;
             for m in 1..4 {
-                u3[(0 * 16 + m) * 16 + m] = 0.4;
+                u3[m * 16 + m] = 0.4;
             }
             for m in 9..16 {
-                u3[(0 * 16 + m) * 16 + m] = 0.25;
+                u3[m * 16 + m] = 0.25;
             }
             insert(map, format!("{prefix}.U_matrix_1"), vec![16, 1], u1);
             insert(map, format!("{prefix}.U_matrix_2"), vec![16, 16, 2], u2);
@@ -1587,11 +1587,11 @@ mod tests {
             }
             let mut u2 = vec![0.0; 3 * 16 * 16];
             for m in 0..3 {
-                u2[(m * 16 + 0) * 16 + (1 + m)] = 0.7;
+                u2[m * 256 + (1 + m)] = 0.7;
             }
             let mut u3 = vec![0.0; 3 * 16 * 16 * 16];
             for m in 0..3 {
-                u3[((m * 16 + 0) * 16 + 0) * 16 + (1 + m)] = 0.3;
+                u3[m * 4096 + (1 + m)] = 0.3;
             }
             insert(map, format!("{prefix}.U_matrix_1"), vec![3, 16, 1], u1);
             insert(map, format!("{prefix}.U_matrix_2"), vec![3, 16, 16, 1], u2);
