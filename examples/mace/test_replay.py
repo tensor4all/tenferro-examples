@@ -41,10 +41,20 @@ def check(binary, root):
     model.write_text(converted)
     (root / "embedding").write_bytes(bytes(16))
     run(sys.executable, converter, root, error="checksum mismatch")
-    descriptor = dict(positions=[[0, 0, 0], [1, 0.5, 0], [0, 1, 1], [5, 9, 3]],
-                      cell=[[4, 0, 0], [0, 20, 0], [0, 0, 20]], species=[8, 14, 14, 8], pbc=[True, False, False])
-    digest = hashlib.sha256(json.dumps(descriptor, separators=(",", ":")).encode()).hexdigest()
-    frame = dict(**descriptor, subset_sha256=digest, edges=[
+    positions = [[0.0, 0.0, 0.0], [1.0, 0.5, 0.0], [0.0, 1.0, 1.0], [5.0, 9.0, 3.0]]
+    cell = [[4.0, 0.0, 0.0], [0.0, 20.0, 0.0], [0.0, 0.0, 20.0]]
+    species = [8, 14, 14, 8]
+    pbc = [True, False, False]
+    h = hashlib.sha256(b"mace-frame-v1\0")
+    h.update(bytes(int(flag) for flag in pbc))
+    for vec in cell:
+        h.update(struct.pack("<3d", *(0.0 if v == 0.0 else v for v in vec)))
+    h.update(struct.pack("<Q", len(positions)))
+    h.update(struct.pack(f"<{len(species)}I", *species))
+    for pos in positions:
+        h.update(struct.pack("<3d", *(0.0 if v == 0.0 else v for v in pos)))
+    digest = h.hexdigest()
+    frame = dict(positions=positions, cell=cell, species=species, pbc=pbc, subset_sha256=digest, edges=[
         [0, 1, [0, 0, 0]], [1, 0, [0, 0, 0]], [0, 1, [-1, 0, 0]], [1, 0, [1, 0, 0]],
         [0, 2, [0, 0, 0]], [2, 0, [0, 0, 0]],
     ])
@@ -67,8 +77,12 @@ def check(binary, root):
     local("f16", error="invalid dtype")
     run(binary, "--ef-smoke", "--frames", frames, error="unknown argument")
     run(binary, "--ef-model", model, error="expected --ef-model")
-    frame["species"][0] = 99
-    frames.write_text(json.dumps([frame]))
+    frame_bad_hash = dict(frame, subset_sha256="0" * 64)
+    frames.write_text(json.dumps([frame_bad_hash]))
+    local(error="structure hash mismatch")
+    frame_bad_species = dict(frame, species=[99, 14, 14, 8])
+    del frame_bad_species["subset_sha256"]
+    frames.write_text(json.dumps([frame_bad_species]))
     local(error="unknown atomic number 99")
     model.write_text(converted.replace("density-plus-one", "other"))
     local(error="unknown normalization")

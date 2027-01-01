@@ -3,13 +3,15 @@
 use crate::geometry::{Edge, Geometry, Vec3};
 use crate::interaction::Layer;
 use crate::product::{Basis, Product, Shape};
-use crate::{radial, Result};
+use crate::{radial, replay, Result};
 use num_traits::Float;
 use serde::Deserialize;
+use serde_json::json;
 use strided_multilinear::SegPolyElem;
 
 const POSITIONS: [Vec3; 4] = [[0., 0., 0.], [1., 0.5, 0.], [0., 1., 1.], [5., 9., 3.]];
 const CELL: [Vec3; 3] = [[4., 0., 0.], [0., 20., 0.], [0., 0., 20.]];
+const PBC: [bool; 3] = [true, false, false];
 const EDGES: [Edge; 6] = [
     (0, 1, [0; 3]),
     (1, 0, [0; 3]),
@@ -159,8 +161,11 @@ pub(crate) fn replay<T: Float + SegPolyElem>(
 
 pub(crate) fn smoke() -> Result<()> {
     let (energy, forces) = replay::<f64>(&fixture(), &POSITIONS, &CELL, &SPECIES, &EDGES)?;
-    // Hash of the UTF-8 fixture descriptor (without a trailing newline), documented in README.md.
-    println!("{{\"subset_sha256\":\"a1a936f8957165f7274ac31d7a2d302539c032e5922d56810c1d2792004637b2\",\"energy\":{energy},\"forces\":{forces:?}}}");
+    let subset_sha256 = replay::structure_sha256(&POSITIONS, &CELL, &SPECIES, PBC);
+    println!(
+        "{}",
+        json!({"subset_sha256": subset_sha256, "energy": energy, "forces": forces})
+    );
     Ok(())
 }
 

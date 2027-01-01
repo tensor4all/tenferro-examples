@@ -45,44 +45,92 @@ fn parse_args<I>(args: I) -> Result<Command>
 where
     I: IntoIterator<Item = String>,
 {
-    let mut iter = args.into_iter();
-    match iter.next().as_deref() {
-        None => Ok(Command::Run),
-        Some("--help" | "-h") => match iter.next() {
-            None => Ok(Command::Help),
-            Some(extra) => Err(invalid_arg(&extra)),
-        },
-        Some("--ef-smoke") => match iter.next() {
-            None => Ok(Command::EfSmoke),
-            Some(extra) => Err(invalid_arg(&extra)),
-        },
-        Some("--ef-model") => {
-            let rest: Vec<_> = iter.collect();
-            match rest.as_slice() {
-                [model, frames_flag, frames, dtype_flag, dtype]
-                    if frames_flag == "--frames"
-                        && dtype_flag == "--dtype"
-                        && !model.starts_with("--")
-                        && !frames.starts_with("--") =>
-                {
-                    let dtype = match dtype.as_str() {
-                        "f32" => Dtype::F32,
-                        "f64" => Dtype::F64,
-                        _ => {
-                            return Err(
-                                format!("invalid dtype {dtype:?}; expected f32 or f64").into()
-                            )
-                        }
-                    };
-                    Ok(Command::EfModel(model.into(), frames.into(), dtype))
+    let args: Vec<String> = args.into_iter().collect();
+    if args.is_empty() {
+        return Ok(Command::Run);
+    }
+    if args.len() == 1 {
+        return match args[0].as_str() {
+            "--help" | "-h" => Ok(Command::Help),
+            "--ef-smoke" => Ok(Command::EfSmoke),
+            "--ef-model" | "--frames" | "--dtype" => Err(format!(
+                "expected --ef-model MODEL --frames FRAMES --dtype f32|f64\n{USAGE}"
+            )
+            .into()),
+            other => Err(invalid_arg(other)),
+        };
+    }
+
+    // Reject mixing standalone flags with any other arguments.
+    if args
+        .iter()
+        .any(|a| matches!(a.as_str(), "--help" | "-h" | "--ef-smoke"))
+    {
+        let offending = args
+            .iter()
+            .find(|a| !matches!(a.as_str(), "--help" | "-h" | "--ef-smoke"))
+            .map(String::as_str)
+            .unwrap_or(args[1].as_str());
+        return Err(invalid_arg(offending));
+    }
+
+    // Accept --ef-model MODEL, --frames FRAMES, --dtype f32|f64 in any order.
+    let mut model: Option<PathBuf> = None;
+    let mut frames: Option<PathBuf> = None;
+    let mut dtype: Option<Dtype> = None;
+    let mut iter = args.iter();
+    while let Some(flag) = iter.next() {
+        match flag.as_str() {
+            "--ef-model" => {
+                if model.is_some() {
+                    return Err("duplicate --ef-model argument".into());
                 }
-                _ => Err(format!(
-                    "expected --ef-model MODEL --frames FRAMES --dtype f32|f64\n{USAGE}"
-                )
-                .into()),
+                let val = iter
+                    .next()
+                    .filter(|v| !v.starts_with("--"))
+                    .ok_or_else(|| {
+                        format!(
+                            "expected --ef-model MODEL --frames FRAMES --dtype f32|f64\n{USAGE}"
+                        )
+                    })?;
+                model = Some(val.into());
             }
+            "--frames" => {
+                if frames.is_some() {
+                    return Err("duplicate --frames argument".into());
+                }
+                let val = iter
+                    .next()
+                    .filter(|v| !v.starts_with("--"))
+                    .ok_or_else(|| {
+                        format!(
+                            "expected --ef-model MODEL --frames FRAMES --dtype f32|f64\n{USAGE}"
+                        )
+                    })?;
+                frames = Some(val.into());
+            }
+            "--dtype" => {
+                if dtype.is_some() {
+                    return Err("duplicate --dtype argument".into());
+                }
+                let val = iter.next().ok_or_else(|| {
+                    format!("expected --ef-model MODEL --frames FRAMES --dtype f32|f64\n{USAGE}")
+                })?;
+                dtype = Some(match val.as_str() {
+                    "f32" => Dtype::F32,
+                    "f64" => Dtype::F64,
+                    _ => return Err(format!("invalid dtype {val:?}; expected f32 or f64").into()),
+                });
+            }
+            other => return Err(invalid_arg(other)),
         }
-        Some(other) => Err(invalid_arg(other)),
+    }
+
+    match (model, frames, dtype) {
+        (Some(m), Some(f), Some(d)) => Ok(Command::EfModel(m, f, d)),
+        _ => Err(
+            format!("expected --ef-model MODEL --frames FRAMES --dtype f32|f64\n{USAGE}").into(),
+        ),
     }
 }
 

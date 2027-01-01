@@ -178,15 +178,13 @@ messages, distance-dependent density, species-weighted degree 1–3 products,
 a residual, two readouts and a smooth pair term. The reverse path is explicit
 and does not use the traced AD demonstration. The JSON line contains
 `subset_sha256`, `energy` (eV), and atom-ordered `forces` (eV/Å).
-The hash is SHA-256 of the following exact UTF-8 descriptor, without a newline:
-
-```json
-{"positions":[[0,0,0],[1,0.5,0],[0,1,1],[5,9,3]],"cell":[[4,0,0],[0,20,0],[0,0,20]],"species":[8,14,14,8],"pbc":[true,false,false]}
-```
+`subset_sha256` is the SHA-256 of the canonical little-endian binary frame
+descriptor (`b"mace-frame-v1\0" || pbc[3] || cell[3][3] (f64 LE) || natoms (u64 LE) || species[N] (u32 LE) || positions[N][3] (f64 LE)`,
+with `-0.0` normalized to `+0.0`).
 
 The fixture is not a MACE-MP-0b3 model or a performance comparison.
 
-## Local synthetic export replay
+## Local export replay
 
 ```sh
 python3.11 examples/mace/convert_ef.py /path/to/export > model.json
@@ -205,13 +203,15 @@ For N species, `embedding`, `selector` and `atomic_energy` have shape `[N]`;
 has shape `[3]` (linear, tanh input, tanh output); `residual`, `pair`, `scale`
 and `shift` are scalars. No activations or derivatives enter the converter.
 
-`frames.json` is a nonempty array of frame objects with the same structure
-fields as the descriptor above, a caller-supplied `subset_sha256`, and a fixed
+`frames.json` is a nonempty array of frame objects with `positions`, `cell`,
+`species`, `pbc`, an optional `subset_sha256` (verified against the canonical
+frame descriptor when supplied; computed in Rust otherwise), and a fixed
 `edges` array of `[sender, receiver, [ix, iy, iz]]`. Edges are zero-based and
 must include the reverse with the opposite image. Distances and directions
 are recomputed in Rust. Evaluation is serial; `f32` and `f64` select the
-interaction and energy-assembly precision. Geometry, radial function sampling,
-force scatter, and compensated total-energy summation use f64 in both modes.
+interaction, edge-gradient accumulation, and per-node energy-assembly precision,
+while geometry, radial function sampling, `Geometry::reverse`, force-buffer
+accumulation, and Kahan total-energy summation use `f64`.
 Output is one JSON line per frame in the same units as the smoke command.
 
 This adapter evaluates the example architecture only. It does not accept

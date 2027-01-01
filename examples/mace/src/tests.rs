@@ -322,13 +322,102 @@ fn non_dyadic_inputs_match_across_routes_and_permutations() {
 
 #[test]
 fn cli_arg_parsing() {
+    use crate::replay::Dtype;
+    use std::path::PathBuf;
+
     assert_eq!(parse_args(Vec::<String>::new()).unwrap(), Command::Run);
     assert_eq!(
         parse_args(vec!["--help".to_string()]).unwrap(),
         Command::Help
     );
     assert_eq!(parse_args(vec!["-h".to_string()]).unwrap(), Command::Help);
-    assert!(parse_args(vec!["--quick".to_string()]).is_err());
-    assert!(parse_args(vec!["--help".to_string(), "--bogus".to_string()]).is_err());
-    assert!(parse_args(vec!["--bogus".to_string()]).is_err());
+    assert_eq!(
+        parse_args(vec!["--ef-smoke".to_string()]).unwrap(),
+        Command::EfSmoke
+    );
+    let expected_f64 =
+        Command::EfModel(PathBuf::from("m.json"), PathBuf::from("f.json"), Dtype::F64);
+    let expected_f32 =
+        Command::EfModel(PathBuf::from("m.json"), PathBuf::from("f.json"), Dtype::F32);
+    // Standard and reordered --ef-model flags.
+    assert_eq!(
+        parse_args(
+            [
+                "--ef-model",
+                "m.json",
+                "--frames",
+                "f.json",
+                "--dtype",
+                "f64"
+            ]
+            .map(String::from)
+        )
+        .unwrap(),
+        expected_f64
+    );
+    assert_eq!(
+        parse_args(
+            [
+                "--dtype",
+                "f32",
+                "--frames",
+                "f.json",
+                "--ef-model",
+                "m.json"
+            ]
+            .map(String::from)
+        )
+        .unwrap(),
+        expected_f32
+    );
+    assert_eq!(
+        parse_args(
+            [
+                "--frames",
+                "f.json",
+                "--ef-model",
+                "m.json",
+                "--dtype",
+                "f64"
+            ]
+            .map(String::from)
+        )
+        .unwrap(),
+        expected_f64
+    );
+
+    // Invalid and incompatible modes.
+    for bad in [
+        vec!["--quick"],
+        vec!["--help", "--bogus"],
+        vec!["--help", "--ef-smoke"],
+        vec!["--ef-smoke", "--frames", "f.json"],
+        vec!["--ef-model", "m.json"],
+        vec!["--ef-model", "m.json", "--frames", "f.json"],
+        vec![
+            "--ef-model",
+            "m.json",
+            "--frames",
+            "f.json",
+            "--dtype",
+            "f16",
+        ],
+        vec!["--ef-model", "--frames", "f.json", "--dtype", "f64"],
+        vec![
+            "--ef-model",
+            "m.json",
+            "--ef-model",
+            "m2.json",
+            "--frames",
+            "f.json",
+            "--dtype",
+            "f64",
+        ],
+        vec!["--bogus"],
+    ] {
+        assert!(
+            parse_args(bad.iter().map(|s| (*s).to_string())).is_err(),
+            "expected error for args {bad:?}"
+        );
+    }
 }
