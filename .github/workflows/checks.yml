@@ -76,6 +76,7 @@ jobs:
           RAYON_NUM_THREADS=1 cargo run $LOCKED --release -p indexed_matvec --example bucketed_probe -- - bucketed 0 0
           cargo run $LOCKED --release -p small_tn_ad -- --quick
           cargo run $LOCKED --release -p mace
+          cargo run $LOCKED --release -p ccsd
           cargo run $LOCKED --release -p proteomics_pca
           cargo run $LOCKED --release -p kdv_pinn -- --epochs 20 \
             --loss-png outputs/kdv-pinn-loss.png --gif outputs/kdv-pinn.gif

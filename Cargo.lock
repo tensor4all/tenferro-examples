@@ -84,6 +84,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "81078d11d114f0ce60376c84aad35bf36955b8009448a9bfc5688718d30470d1"
 
 [[package]]
+name = "ccsd"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tcontract",
+ "tcontract-exec",
+ "tenferro-cpu",
+ "tenferro-einsum",
+ "tenferro-runtime",
+ "tenferro-tensor",
+]
+
+[[package]]
 name = "cfg-if"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"

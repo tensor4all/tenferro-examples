@@ -265,3 +265,14 @@ session, reviewed the finished branch state. Verdict: **APPROVE**,
   (phase-1-approved code).
 
 Recorded in the PR body as `review: glm-5.3-flash APPROVE`.
+
+## #41 — Closed-shell CCSD example
+
+The [water example](examples/ccsd) isolates the bare four-virtual ladder
+so the same CCSD equations exercise both a dense reference and a streamed
+plan. The default width demonstrates both plan reuse and a short last
+tile. The PySCF reference retains the independently rounded pair triangles,
+while the packed input uses the lower triangle. This keeps their small
+difference visible in the oracle check. Both schedules and the five-width
+sweep passed the amplitude, energy and exchange limits. The example covers
+one update only.
